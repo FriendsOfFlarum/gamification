@@ -54,8 +54,8 @@ class Gamification
     }
 
     /**
-     * Recount a member's points from the votes on their posts, and bring their
-     * ranks and automatically assigned groups in step.
+     * Recount a member's points from the votes on their posts and the points other extensions
+     * granted them, and bring their ranks and automatically assigned groups in step.
      */
     public function refreshPoints(User $user): void
     {
@@ -101,12 +101,19 @@ class Gamification
                 ->addSelect('posts.user_id')
                 ->toBase()
                 ->pluck('points', 'user_id');
+            $granted = PointGrant::query()
+                ->whereIn('user_id', $users->modelKeys())
+                ->groupBy('user_id')
+                ->selectRaw('sum(points) as total')
+                ->addSelect('user_id')
+                ->toBase()
+                ->pluck('total', 'user_id');
             $changed = new Collection();
 
             foreach ($users as $user) {
                 $user->votes = (int) ($current[$user->id] ?? 0);
                 $user->syncOriginalAttribute('votes');
-                $user->votes = (int) ($points[$user->id] ?? 0);
+                $user->votes = (int) ($points[$user->id] ?? 0) + (int) ($granted[$user->id] ?? 0);
 
                 if ($user->isDirty('votes')) {
                     $changed->push($user);
