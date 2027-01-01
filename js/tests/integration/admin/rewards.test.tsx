@@ -1,0 +1,45 @@
+import bootstrapAdmin from '@flarum/jest-config/src/bootstrap/admin';
+import app from 'flarum/admin/app';
+import Stream from 'flarum/common/utils/Stream';
+import mq from 'mithril-query';
+import AutoAssignedGroupsSetting from '../../../src/admin/components/AutoAssignedGroupsSetting';
+import RankList from '../../../src/admin/components/RankList';
+import extend from '../../../src/admin/extend';
+
+beforeAll(() => {
+  bootstrapAdmin();
+  app.bootExtensions({ 'fof-gamification': { extend } } as any);
+  app.boot();
+
+  app.store.pushPayload({
+    data: [
+      { type: 'ranks', id: '1', attributes: { points: 10, name: 'Regular', color: '#00ff00' } },
+      { type: 'ranks', id: '2', attributes: { points: 1, name: 'Newcomer', color: '#0000ff' } },
+    ],
+  } as any);
+});
+
+it('lists the ranks by points, with a blank row to add one', () => {
+  const list = mq(RankList);
+  const names = list.find('.RankList-name').map((input: any) => input.value);
+
+  expect(names).toEqual(['Newcomer', 'Regular', '']);
+});
+
+it('keeps what is being typed in a rank through a redraw', () => {
+  const list = mq(RankList);
+
+  list.find('.RankList-name')[2].value = 'Expert';
+  list.trigger('.RankList-row:last-child .RankList-name', 'input');
+  list.redraw();
+
+  expect(list.find('.RankList-name')[2].value).toBe('Expert');
+});
+
+it('lists the group rules, with a blank row to add one', () => {
+  const value = Stream('[{"groupId":4,"minPoints":20}]');
+  const setting = mq(AutoAssignedGroupsSetting, { value });
+
+  expect(setting.find('tbody tr')).toHaveLength(2);
+  expect(setting.find('tbody input').map((input: any) => input.value)).toEqual(['20', '', '', '']);
+});

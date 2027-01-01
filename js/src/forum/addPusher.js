@@ -1,42 +1,29 @@
 import app from 'flarum/forum/app';
 import { extend } from 'flarum/common/extend';
 import DiscussionPage from 'flarum/forum/components/DiscussionPage';
+import { debounce } from 'flarum/common/utils/throttleDebounce';
 
-import debounce from 'lodash.debounce';
+const refreshers = {};
 
-const fetch = (postId) => app.store.find('posts', postId).then(() => m.redraw());
-const debounced = [];
-const update = (postId) => {
-  let func = debounced[postId];
+const refresh = (postId) => {
+  refreshers[postId] ||= debounce(1500, () => app.store.find('posts', postId).then(() => m.redraw()));
 
-  if (func) return func(postId);
-
-  func = debounced[postId] = debounce(fetch, 1500);
-
-  return func(postId);
+  refreshers[postId]();
 };
 
-export default () => {
-  extend(DiscussionPage.prototype, 'oncreate', function () {
-    if (app.pusher) {
-      app.pusher.then((channels) => {
-        channels.pusher.bind('newVote', (data) => {
-          const post = app.store.getById('posts', data.post_id);
-          const userId = data.user_id;
+/**
+ * Keeps the open discussion's votes up to date through flarum/pusher.
+ */
+export default function addPusher() {
+  const onNewVote = ({ post_id: postId }) => {
+    if (app.store.getById('posts', postId)) refresh(postId);
+  };
 
-          if (!post || post.votes() === data.votes || userId == app.session.user.id()) return;
-
-          update(post.id());
-        });
-      });
-    }
+  extend(DiscussionPage.prototype, 'oncreate', () => {
+    app.pusher?.then(({ channels }) => channels.main.bind('newVote', onNewVote));
   });
 
-  extend(DiscussionPage.prototype, 'onremove', function () {
-    if (app.pusher) {
-      app.pusher.then((channels) => {
-        channels.pusher.unbind('newVote');
-      });
-    }
+  extend(DiscussionPage.prototype, 'onremove', () => {
+    app.pusher?.then(({ channels }) => channels.main.unbind('newVote', onNewVote));
   });
-};
+}

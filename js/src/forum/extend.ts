@@ -1,7 +1,7 @@
 import commonExtend from '../common/extend';
 import Extend from 'flarum/common/extenders';
 
-import RankingsPage from './components/RankingsPage';
+import UserPageResolver from 'flarum/forum/resolvers/UserPageResolver';
 import Discussion from 'flarum/common/models/Discussion';
 import Post from 'flarum/common/models/Post';
 import User from 'flarum/common/models/User';
@@ -13,7 +13,8 @@ export default [
   ...commonExtend,
 
   new Extend.Routes() //
-    .add('rankings', '/rankings', RankingsPage),
+    .add('rankings', '/rankings', () => import('./components/RankingsPage'))
+    .add('user.votes', '/u/:username/votes', () => import('./components/VotesUserPage'), UserPageResolver),
 
   new Extend.Store() //
     .add('leaderboard-entries', LeaderboardEntry),

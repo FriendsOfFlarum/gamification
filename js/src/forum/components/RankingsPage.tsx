@@ -33,20 +33,20 @@ interface MetricOption {
  * period being asked for rather than to the person.
  */
 export default class RankingsPage extends Page<IPageAttrs> {
-  private entries: LeaderboardEntry[] = [];
-  private loading = true;
-  private loadingMore = false;
-  private jumping = false;
-  private hasMore = false;
+  protected entries: LeaderboardEntry[] = [];
+  protected loading = true;
+  protected loadingMore = false;
+  protected jumping = false;
+  protected hasMore = false;
 
-  private metric!: string;
-  private period!: string;
+  protected metric!: string;
+  protected period!: string;
 
   /** Where the viewer stands, or null if they are not on the board. */
-  private standing: { position: number; score: number; toNext: number | null } | null = null;
+  protected standing: { position: number; score: number; toNext: number | null } | null = null;
 
   /** People worth calling out beyond the top three. */
-  private highlights: Record<string, { displayName: string; avatarUrl: string | null; slug: string; score?: number; places?: number }> = {};
+  protected highlights: Record<string, { displayName: string; avatarUrl: string | null; slug: string; score?: number; places?: number }> = {};
 
   oninit(vnode: Mithril.Vnode<IPageAttrs, this>) {
     super.oninit(vnode);
@@ -67,19 +67,26 @@ export default class RankingsPage extends Page<IPageAttrs> {
     this.refresh();
   }
 
-  private metrics(): MetricOption[] {
+  oncreate(vnode: Mithril.VnodeDOM<IPageAttrs, this>) {
+    super.oncreate(vnode);
+
+    app.setTitle(extractText(app.translator.trans('fof-gamification.forum.nav.name')));
+    app.setTitleCount(0);
+  }
+
+  protected metrics(): MetricOption[] {
     return app.forum.attribute<MetricOption[]>('fof-gamification.leaderboardMetrics') || [];
   }
 
-  private periods(): string[] {
+  protected periods(): string[] {
     return app.forum.attribute<string[]>('fof-gamification.leaderboardPeriods') || [];
   }
 
-  private currentMetric(): MetricOption | undefined {
+  protected currentMetric(): MetricOption | undefined {
     return this.metrics().find((metric) => metric.key === this.metric);
   }
 
-  private refresh() {
+  protected refresh() {
     this.loading = true;
     this.entries = [];
 
@@ -89,14 +96,19 @@ export default class RankingsPage extends Page<IPageAttrs> {
     });
   }
 
-  private load(offset = 0) {
+  protected load(offset = 0) {
+    const entries = this.entries;
+
     return app.store
       .find<LeaderboardEntry[]>('leaderboard-entries', {
         filter: { metric: this.metric, period: this.period },
         page: { offset, limit: 20 },
       })
       .then((results) => {
-        this.entries.push(...results);
+        // The reader has since moved on to another ranking.
+        if (entries !== this.entries) return results;
+
+        entries.push(...results);
 
         // Trust the API's order rather than re-sorting here: sorting each
         // page as it arrives interleaves it with the ones already loaded.
@@ -113,7 +125,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
       });
   }
 
-  private loadMore() {
+  protected loadMore() {
     this.loadingMore = true;
 
     this.load(this.entries.length).then(() => {
@@ -122,7 +134,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
     });
   }
 
-  private changeMetric(metric: string) {
+  protected changeMetric(metric: string) {
     this.metric = metric;
 
     // A metric that cannot be limited to a period would silently answer with
@@ -135,12 +147,12 @@ export default class RankingsPage extends Page<IPageAttrs> {
     this.updateRoute();
   }
 
-  private changePeriod(period: string) {
+  protected changePeriod(period: string) {
     this.period = period;
     this.updateRoute();
   }
 
-  private updateRoute() {
+  protected updateRoute() {
     m.route.set(app.route('rankings', { metric: this.metric, period: this.period }), undefined, { replace: true });
 
     this.refresh();
@@ -153,7 +165,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
    * times to find themselves, which is enough friction that most people will
    * not bother.
    */
-  private async jumpToMe() {
+  protected async jumpToMe() {
     if (!this.standing || this.jumping) return;
 
     this.jumping = true;
@@ -186,7 +198,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
     });
   }
 
-  private controls(): Mithril.Children {
+  protected controls(): Mithril.Children {
     const metricOptions: Record<string, string> = {};
 
     this.metrics().forEach((metric) => {
@@ -196,7 +208,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
     const periodOptions: Record<string, string> = {};
 
     this.periods().forEach((period) => {
-      periodOptions[period] = app.translator.trans(`fof-gamification.forum.leaderboard.period.${period}`) as string;
+      periodOptions[period] = app.translator.trans(`fof-gamification.lib.leaderboard.period.${period}`) as string;
     });
 
     return (
@@ -233,38 +245,38 @@ export default class RankingsPage extends Page<IPageAttrs> {
   }
 
   /**
-   * The awards that stay winnable.
-   *
-   * The podium belongs to whoever has been here longest. These belong to
-   * whoever showed up this week, which is the only part most members can
-   * change — so they are given their own row rather than buried.
-   */
-  /**
    * The selected period, phrased to sit inside a sentence.
    *
    * "this month" rather than "This month", because it is read as part of an
    * explanation rather than as the label on a control.
    */
-  private periodName(): string {
+  protected periodName(): string {
     return extractText(app.translator.trans(`fof-gamification.forum.leaderboard.period_phrase.${this.period}`));
   }
 
   /** The window an award is measured against — "last month", not "this month". */
-  private previousPeriodName(): string {
+  protected previousPeriodName(): string {
     return extractText(app.translator.trans(`fof-gamification.forum.leaderboard.period_previous.${this.period}`));
   }
 
   /**
    * The sentence explaining what an award measures.
    */
-  private highlightHelp(key: string): Mithril.Children {
+  protected highlightHelp(key: string): Mithril.Children {
     return app.translator.trans(`fof-gamification.forum.leaderboard.highlight.${key}_help`, {
       period: this.periodName(),
       previous: this.previousPeriodName(),
     });
   }
 
-  private highlightStrip(): Mithril.Children {
+  /**
+   * The awards that stay winnable.
+   *
+   * The podium belongs to whoever has been here longest. These belong to
+   * whoever showed up this week, which is the only part most members can
+   * change — so they are given their own row rather than buried.
+   */
+  protected highlightStrip(): Mithril.Children {
     const cards = [
       { key: 'climber', icon: 'fas fa-arrow-trend-up', value: (h: any) => `+${h.places}` },
       {
@@ -319,7 +331,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
    * The floor keeps the last place a bar rather than a sliver, so it still
    * reads as a row with a value.
    */
-  private barWidth(entry: LeaderboardEntry): number {
+  protected barWidth(entry: LeaderboardEntry): number {
     const listed = this.entries.slice(3).map((e) => e.score());
 
     if (!listed.length) return 100;
@@ -343,7 +355,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
    * on a wide screen; the ordering is CSS, so they stack 1-2-3 when the row
    * will not fit.
    */
-  private podium(): Mithril.Children {
+  protected podium(): Mithril.Children {
     const top = this.entries.slice(0, 3);
 
     if (!top.length) return null;
@@ -383,7 +395,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
    * an achievement whoever is top, so it is worth more encouragement than the
    * position itself.
    */
-  private movement(entry: LeaderboardEntry): Mithril.Children {
+  protected movement(entry: LeaderboardEntry): Mithril.Children {
     const raw = entry.movement();
 
     if (!raw) return null;
@@ -425,7 +437,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
   /**
    * Everybody from fourth down.
    */
-  private rows(): Mithril.Children {
+  protected rows(): Mithril.Children {
     return this.entries.slice(3).map((entry) => {
       const user = entry.user();
       const position = entry.position();
@@ -486,7 +498,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
    * English suffixes being appended to numbers in languages that do not use
    * them.
    */
-  private ordinal(position: number): Mithril.Children {
+  protected ordinal(position: number): Mithril.Children {
     const locale = app.data.locale || 'en';
 
     try {

@@ -5,7 +5,6 @@ import CommentPost from 'flarum/forum/components/CommentPost';
 import classList from 'flarum/common/utils/classList';
 import PostControls from 'flarum/forum/utils/PostControls';
 
-import VotesModal from './components/VotesModal';
 import saveVote from './helpers/saveVote';
 
 export default function () {
@@ -17,7 +16,7 @@ export default function () {
           {
             icon: 'fas fa-thumbs-up',
             onclick: () => {
-              app.modal.show(VotesModal, { post });
+              app.modal.show(() => import('./components/VotesModal'), { post });
             },
           },
           app.translator.trans('fof-gamification.forum.mod_item')
