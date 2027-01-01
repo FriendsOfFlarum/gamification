@@ -16,7 +16,6 @@ use Flarum\Discussion\Discussion;
 use Flarum\Group\Group;
 use Flarum\Post\Post;
 use Flarum\Tags\Tag;
-use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use Flarum\User\User;
 use FoF\Gamification\EnabledTags;
 use FoF\Gamification\Tests\EnhancedTestCase;
@@ -25,23 +24,10 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 
 /**
- * A discussion's vote fields resolve through its first post. Index endpoints
- * eager-load it, but two cases were left to a query per discussion, plus one
- * for its votes:
- *
- * - a discussion whose first_post_id doesn't resolve, as an import leaves it,
- *   which is looked up by post number instead;
- * - an endpoint that serializes discussions without loading their first
- *   posts, such as a tag's lastPostedDiscussion.
- *
- * Half the discussions here are of each kind, each by a different author on
- * its own tag, so neither shared records nor a single kind can hide a
- * per-discussion query.
+ * Each discussion has an author and a tag of its own, so that no shared record hides a query per discussion.
  */
 class FirstPostFallbackQueryCountTest extends EnhancedTestCase
 {
-    use RetrievesAuthorizedUsers;
-
     private const ITEMS = 20;
     private const MEMBER = 2;
 
@@ -54,8 +40,6 @@ class FirstPostFallbackQueryCountTest extends EnhancedTestCase
 
         $this->extension('flarum-tags', 'fof-gamification');
 
-        // The seeding migration enabled only the tags that existed when it
-        // ran, so name every tag used here.
         $this->setting(EnabledTags::SETTING, json_encode(array_map('strval', [...range(1, self::ITEMS), 30, 40])));
 
         $now = Carbon::now()->toDateTimeString();
@@ -71,23 +55,17 @@ class FirstPostFallbackQueryCountTest extends EnhancedTestCase
             $users[] = ['id' => $authorId, 'username' => "author$i", 'email' => "author$i@machine.local", 'is_email_confirmed' => 1];
             $tags[] = ['id' => $i, 'name' => "Tag $i", 'slug' => "tag-$i", 'position' => $i, 'is_restricted' => 0, 'last_posted_discussion_id' => $discussionId, 'last_posted_at' => $now];
 
-            // One long discussion whose first_post_id was never set, with a
-            // different author on every post.
-            $posts[] = ['id' => $i, 'discussion_id' => 1, 'number' => $i, 'created_at' => $now, 'user_id' => $authorId, 'type' => 'comment', 'content' => '<t><p>x</p></t>'];
-            $votes[] = ['post_id' => $i, 'user_id' => self::MEMBER, 'value' => 1];
-
-            // And a page of discussions, every other one missing its
-            // first_post_id. The member upvoted each first post.
             $discussions[] = ['id' => $discussionId, 'title' => "D$discussionId", 'created_at' => $now, 'last_posted_at' => $now, 'user_id' => $authorId, 'first_post_id' => $i % 2 ? null : $postId, 'comment_count' => 1, 'is_private' => 0];
             $posts[] = ['id' => $postId, 'discussion_id' => $discussionId, 'number' => 1, 'created_at' => $now, 'user_id' => $authorId, 'type' => 'comment', 'content' => '<t><p>x</p></t>'];
             $discussionTags[] = ['discussion_id' => $discussionId, 'tag_id' => $i];
             $votes[] = ['post_id' => $postId, 'user_id' => self::MEMBER, 'value' => 1];
         }
 
-        // Older than the rest, so it sorts after them on the index rather
-        // than landing on a page by how the database breaks a tie.
+        // Older than the rest, so that it always sorts after them.
         $earlier = Carbon::now()->subDay()->toDateTimeString();
-        $discussions[] = ['id' => 1, 'title' => 'Imported', 'created_at' => $earlier, 'last_posted_at' => $earlier, 'user_id' => 11, 'first_post_id' => null, 'comment_count' => self::ITEMS, 'is_private' => 0];
+        $discussions[] = ['id' => 1, 'title' => 'Imported', 'created_at' => $earlier, 'last_posted_at' => $earlier, 'user_id' => 11, 'first_post_id' => null, 'comment_count' => 1, 'is_private' => 0];
+        $posts[] = ['id' => 1, 'discussion_id' => 1, 'number' => 1, 'created_at' => $earlier, 'user_id' => 11, 'type' => 'comment', 'content' => '<t><p>x</p></t>'];
+        $votes[] = ['post_id' => 1, 'user_id' => self::MEMBER, 'value' => 1];
         $discussionTags[] = ['discussion_id' => 1, 'tag_id' => 1];
 
         $this->prepareDatabase([
@@ -111,37 +89,20 @@ class FirstPostFallbackQueryCountTest extends EnhancedTestCase
     }
 
     /**
-     * Give every discussion on the page the same kind of first post. A page
-     * mixing them runs the index's eager load and the batched lookup once
-     * each, which a single-item page can't, so each kind is measured on its
-     * own; the mix is covered by the vote state tests.
+     * Give every discussion the same kind of first post: a page mixing them runs both the eager load and
+     * the lookup, which a page of one can't.
      */
-    private function firstPostIds(bool $missing): void
+    private function firstPosts(string $kind): void
     {
         $discussions = $this->database()->table('discussions')->where('id', '>', 100);
 
-        $missing
+        $kind === 'missing'
             ? $discussions->update(['first_post_id' => null])
             : $discussions->update(['first_post_id' => $this->database()->raw($this->database()->getQueryGrammar()->wrap('id'))]);
-    }
 
-    public static function kinds(): array
-    {
-        return ['first_post_id missing' => [true], 'first_post_id set' => [false]];
-    }
-
-    /** @return array<string, array<int, mixed>> each case once per kind */
-    private static function withKinds(array $cases): array
-    {
-        $out = [];
-
-        foreach ($cases as $name => $args) {
-            foreach (self::kinds() as $kind => $kindArgs) {
-                $out["$name, $kind"] = [...$args, ...$kindArgs];
-            }
+        if ($kind === 'hidden') {
+            $this->database()->table('posts')->where('id', '>', 100)->update(['hidden_at' => Carbon::now()]);
         }
-
-        return $out;
     }
 
     private function listenForQueries(): void
@@ -184,82 +145,49 @@ class FirstPostFallbackQueryCountTest extends EnhancedTestCase
 
     public static function pagedLists(): array
     {
-        // Posts from as many discussions, each serializing its own.
-        $acrossDiscussions = ['/api/posts', ['filter' => ['id' => implode(',', range(101, 100 + self::ITEMS))]]];
-        $discussions = ['/api/discussions', []];
-        // Every post in one discussion (whose first_post_id is always
-        // missing): a control, as it needs looking up once whatever the page.
-        $oneDiscussion = ['/api/posts', ['filter' => ['discussion' => 1]]];
-
-        return [...self::withKinds([
-            'posts across discussions, guest'  => [...$acrossDiscussions, null],
-            'posts across discussions, member' => [...$acrossDiscussions, self::MEMBER],
-            'posts across discussions, admin'  => [...$acrossDiscussions, 1],
-            'discussions, guest'               => [...$discussions, null],
-            'discussions, member'              => [...$discussions, self::MEMBER],
-            'discussions, admin'               => [...$discussions, 1],
-        ]),
-            'posts in one discussion, guest'  => [...$oneDiscussion, null, true],
-            'posts in one discussion, member' => [...$oneDiscussion, self::MEMBER, true],
-            'posts in one discussion, admin'  => [...$oneDiscussion, 1, true],
+        $lists = [
+            'discussions'              => ['/api/discussions', []],
+            'posts across discussions' => ['/api/posts', ['filter' => ['id' => implode(',', range(101, 100 + self::ITEMS))]]],
+            'tags'                     => ['/api/tags', ['include' => 'children,lastPostedDiscussion,parent']],
         ];
+        $cases = [];
+
+        foreach ($lists as $name => [$path, $query]) {
+            foreach (['guest' => null, 'member' => self::MEMBER, 'admin' => 1] as $who => $actor) {
+                foreach (['set', 'missing', 'hidden'] as $kind) {
+                    // Only the admin can list posts that are all hidden.
+                    if ($name !== 'posts across discussions' || $kind !== 'hidden' || $actor === 1) {
+                        $cases["$name, $who, first post $kind"] = [$path, $query, $actor, $kind];
+                    }
+                }
+            }
+        }
+
+        return $cases;
     }
 
     #[Test]
     #[DataProvider('pagedLists')]
-    public function the_query_count_does_not_grow_with_the_page(string $path, array $query, ?int $actor, bool $missing)
+    public function the_query_count_does_not_grow_with_the_page(string $path, array $query, ?int $actor, string $kind)
     {
-        $this->firstPostIds($missing);
+        $this->firstPosts($kind);
         $this->listenForQueries();
 
-        // Warm one-off caches (the actor's permissions, last_seen_at) with a
-        // single-item page, then measure the full page before the single
-        // item. Anything per item that the full page caches can only make the
-        // single item cheaper, so an N+1 hidden behind a cache still fails.
+        // The first request pays one-off costs. The full page goes before the page of one, so that
+        // anything it leaves cached can't hide a query per item.
         $this->measure($path, $query + ['page' => ['limit' => 1]], $actor);
         [$many, $manyBody, $log] = $this->measure($path, $query + ['page' => ['limit' => self::ITEMS]], $actor);
         [$one, $oneBody] = $this->measure($path, $query + ['page' => ['limit' => 1]], $actor);
 
-        $this->assertCount(self::ITEMS, $manyBody['data']);
-        $this->assertCount(1, $oneBody['data']);
+        $this->assertCount(self::ITEMS, self::discussions($manyBody));
+        $this->assertCount(1, self::discussions($oneBody));
 
         $this->assertSame($one, $many, "1 item ran $one queries, ".self::ITEMS." ran $many:\n".implode("\n", $log));
     }
 
-    public static function actors(): array
-    {
-        return self::withKinds(['guest' => [null], 'member' => [self::MEMBER], 'admin' => [1]]);
-    }
-
-    /**
-     * The tags endpoint has no page size to vary, so the tags are deleted
-     * down to one between the two measurements instead.
-     */
-    #[Test]
-    #[DataProvider('actors')]
-    public function the_tag_list_does_not_query_per_last_posted_discussion(?int $actor, bool $missing)
-    {
-        $this->firstPostIds($missing);
-        $this->listenForQueries();
-
-        $query = ['include' => 'lastPostedDiscussion'];
-
-        $this->measure('/api/tags', $query, $actor);
-        [$many, $manyBody, $log] = $this->measure('/api/tags', $query, $actor);
-
-        $this->database()->table('tags')->where('id', '>', 1)->delete();
-
-        [$one, $oneBody] = $this->measure('/api/tags', $query, $actor);
-
-        $this->assertCount(self::ITEMS, self::discussions($manyBody));
-        $this->assertCount(1, self::discussions($oneBody));
-
-        $this->assertSame($one, $many, "1 tag ran $one queries, ".self::ITEMS." ran $many:\n".implode("\n", $log));
-    }
-
     public static function voteStateLists(): array
     {
-        $ids = implode(',', [...range(101, 100 + self::ITEMS), 300, 400]);
+        $ids = implode(',', [...range(101, 100 + self::ITEMS), 301, 400]);
 
         return [
             'discussions'              => ['/api/discussions', ['page' => ['limit' => 50]]],
@@ -280,14 +208,13 @@ class FirstPostFallbackQueryCountTest extends EnhancedTestCase
                 ['id' => 40, 'name' => 'Empty', 'slug' => 'empty', 'position' => 40, 'is_restricted' => 0, 'last_posted_discussion_id' => 400, 'last_posted_at' => $now],
             ],
             Discussion::class => [
-                // A discussion whose first post resolves, carrying a downvote
-                // rather than the upvotes on everything else.
-                ['id' => 300, 'title' => 'Downvoted', 'created_at' => $now, 'last_posted_at' => $now, 'user_id' => 11, 'first_post_id' => 300, 'comment_count' => 1, 'is_private' => 0],
-                // And one with no post numbered 1 at all.
+                // Its first post isn't numbered 1, as when the original was deleted.
+                ['id' => 300, 'title' => 'Downvoted', 'created_at' => $now, 'last_posted_at' => $now, 'user_id' => 11, 'first_post_id' => 301, 'comment_count' => 1, 'is_private' => 0],
+                // Neither first_post_id nor a post numbered 1.
                 ['id' => 400, 'title' => 'No first post', 'created_at' => $now, 'last_posted_at' => $now, 'user_id' => 11, 'first_post_id' => null, 'comment_count' => 1, 'is_private' => 0],
             ],
             Post::class => [
-                ['id' => 300, 'discussion_id' => 300, 'number' => 1, 'created_at' => $now, 'user_id' => 11, 'type' => 'comment', 'content' => '<t><p>x</p></t>'],
+                ['id' => 301, 'discussion_id' => 300, 'number' => 2, 'created_at' => $now, 'user_id' => 11, 'type' => 'comment', 'content' => '<t><p>x</p></t>'],
                 ['id' => 400, 'discussion_id' => 400, 'number' => 2, 'created_at' => $now, 'user_id' => 11, 'type' => 'comment', 'content' => '<t><p>x</p></t>'],
             ],
             'discussion_tag' => [
@@ -295,10 +222,8 @@ class FirstPostFallbackQueryCountTest extends EnhancedTestCase
                 ['discussion_id' => 400, 'tag_id' => 40],
             ],
             'post_votes' => [
-                ['post_id' => 300, 'user_id' => self::MEMBER, 'value' => -1],
-                // Someone else's votes must not be read as the actor's: on a
-                // looked-up first post (101) and on a loaded one (102). The
-                // admin's own vote is a downvote on 101.
+                ['post_id' => 301, 'user_id' => self::MEMBER, 'value' => -1],
+                // Others' votes, on a first post that is looked up (101) and one that is loaded (102).
                 ['post_id' => 101, 'user_id' => 11, 'value' => -1],
                 ['post_id' => 102, 'user_id' => 12, 'value' => -1],
                 ['post_id' => 101, 'user_id' => 1, 'value' => -1],
@@ -307,7 +232,7 @@ class FirstPostFallbackQueryCountTest extends EnhancedTestCase
 
         $voted = range(101, 100 + self::ITEMS);
         if ($path === '/api/discussions') {
-            // The index also lists the long imported discussion.
+            // The index also lists the imported discussion.
             $voted[] = 1;
         }
 
@@ -324,8 +249,6 @@ class FirstPostFallbackQueryCountTest extends EnhancedTestCase
         $this->assertFalse($member[300]['attributes']['hasUpvoted']);
         $this->assertTrue($member[300]['attributes']['hasDownvoted'], 'a resolved first post keeps its own vote');
 
-        // With nothing to vote on there is no vote: reported as false, as a
-        // discussion still being looked up can't be left out of the document.
         $this->assertFalse($member[400]['attributes']['hasUpvoted']);
         $this->assertFalse($member[400]['attributes']['hasDownvoted']);
         $this->assertFalse($member[400]['attributes']['canVote'], 'there is nothing to vote on without a first post');
@@ -354,8 +277,6 @@ class FirstPostFallbackQueryCountTest extends EnhancedTestCase
         $body = $this->measure('/api/discussions', ['include' => 'firstPost', 'page' => ['limit' => 50]], self::MEMBER)[1];
 
         foreach (self::discussions($body) as $id => $discussion) {
-            // The lookup only feeds the vote fields; the relationship still
-            // says what first_post_id says.
             $expected = $id === 1 || $id % 2 ? null : ['type' => 'posts', 'id' => (string) $id];
 
             $this->assertSame($expected, $discussion['relationships']['firstPost']['data'] ?? null, "discussion $id");
@@ -408,42 +329,82 @@ class FirstPostFallbackQueryCountTest extends EnhancedTestCase
         $this->assertSame([], self::lookups($log), 'only gamified discussions need their first post looked up');
     }
 
+    #[Test]
+    public function an_included_first_post_is_served_only_to_those_who_may_see_it()
+    {
+        $this->firstPosts('hidden');
+
+        $firstPosts = fn (int $actor): array => array_column(array_filter(
+            $this->measure('/api/discussions/101', ['include' => 'firstPost'], $actor)[1]['included'] ?? [],
+            fn (array $row) => $row['type'] === 'posts'
+        ), 'id');
+
+        $this->assertSame(['101'], $firstPosts(1));
+        $this->assertSame([], $firstPosts(self::MEMBER));
+    }
+
+    public static function hiddenFirstPosts(): array
+    {
+        return ['numbered 1' => [1], 'renumbered' => [2]];
+    }
+
+    #[Test]
+    #[DataProvider('hiddenFirstPosts')]
+    public function a_member_has_no_vote_on_a_first_post_they_may_not_see(int $number)
+    {
+        $this->setting('fof-gamification.firstPostOnly', false);
+        $this->firstPosts('hidden');
+        $this->database()->table('posts')->where('id', 101)->update(['number' => $number]);
+
+        foreach (['/api/discussions' => [], '/api/tags' => ['include' => 'lastPostedDiscussion']] as $path => $query) {
+            $attributes = self::discussions($this->measure($path, $query, self::MEMBER)[1])[101]['attributes'];
+
+            $this->assertSame([false, false, false], [$attributes['hasUpvoted'], $attributes['hasDownvoted'], $attributes['canVote']], $path);
+        }
+
+        $admin = self::discussions($this->measure('/api/discussions', [], 1)[1])[101]['attributes'];
+        $this->assertTrue($admin['canVote'], 'someone who sees the post may vote on it');
+    }
+
     /**
-     * The lookup must not stand in for an explicitly included firstPost,
-     * which is loaded scoped to what the actor may see: the lookup's posts
-     * are kept out of the relation for that reason. Here the discussion is
-     * reached both without the include (as tag 21's last posted discussion)
-     * and with it (through tag 2's parent), and its first post is hidden.
+     * Without this, SQLite scans every post for a page of discussions that all lack a first_post_id.
      */
     #[Test]
-    public function the_lookup_does_not_bypass_the_scoping_of_an_included_first_post()
+    public function the_lookup_leaves_out_an_empty_list_of_ids()
     {
-        $now = Carbon::now()->toDateTimeString();
+        $this->firstPosts('missing');
+        $this->listenForQueries();
 
-        $this->prepareDatabase([
-            Tag::class => [
-                ['id' => 21, 'name' => 'Parent', 'slug' => 'parent', 'position' => 21, 'is_restricted' => 0, 'last_posted_discussion_id' => 121, 'last_posted_at' => $now],
-            ],
-            Discussion::class => [
-                ['id' => 121, 'title' => 'Hidden first post', 'created_at' => $now, 'last_posted_at' => $now, 'user_id' => 11, 'first_post_id' => 121, 'comment_count' => 1, 'is_private' => 0],
-            ],
-            Post::class => [
-                ['id' => 121, 'discussion_id' => 121, 'number' => 1, 'created_at' => $now, 'user_id' => 11, 'type' => 'comment', 'content' => '<t><p>hidden</p></t>', 'hidden_at' => $now, 'hidden_user_id' => 1],
-            ],
-            'discussion_tag' => [
-                ['discussion_id' => 121, 'tag_id' => 21],
-            ],
+        $lookups = self::lookups($this->measure('/api/discussions', [], self::MEMBER)[2]);
+
+        $this->assertCount(1, $lookups);
+        $this->assertDoesNotMatchRegularExpression('/0 = 1 or|or 0 = 1/', $lookups[0]);
+    }
+
+    #[Test]
+    public function opening_a_discussion_loads_only_the_actors_own_vote()
+    {
+        $this->setting('fof-gamification.firstPostOnly', false);
+        $this->database()->table('posts')->insert(['id' => 202, 'discussion_id' => 102, 'number' => 2, 'created_at' => Carbon::now(), 'user_id' => 11, 'type' => 'comment', 'content' => '<t><p>x</p></t>']);
+        $this->database()->table('discussions')->where('id', 102)->update(['last_post_id' => 202]);
+        $this->database()->table('post_votes')->insert([
+            ['post_id' => 102, 'user_id' => 11, 'value' => -1],
+            ['post_id' => 202, 'user_id' => 11, 'value' => -1],
+            ['post_id' => 202, 'user_id' => self::MEMBER, 'value' => 1],
         ]);
+        $this->listenForQueries();
 
-        $this->setting(EnabledTags::SETTING, json_encode(array_map('strval', [...range(1, self::ITEMS), 21, 30, 40])));
-        $this->database()->table('tags')->where('id', 2)->update(['parent_id' => 21]);
+        [, $body, $log] = $this->measure('/api/discussions/102', [], self::MEMBER);
+        $table = preg_quote($this->database()->getQueryGrammar()->wrapTable('post_votes'), '/');
+        $votes = preg_grep("/^select \\* from $table/", $log);
+        $lastPost = collect($body['included'])->firstWhere(fn (array $row) => $row['type'] === 'posts' && $row['id'] === '202');
 
-        $body = $this->measure('/api/tags', ['include' => 'lastPostedDiscussion,parent.lastPostedDiscussion.firstPost'], self::MEMBER)[1];
+        $this->assertTrue($body['data']['attributes']['hasUpvoted']);
+        $this->assertTrue($lastPost['attributes']['hasUpvoted']);
+        $this->assertNotSame([], $votes);
 
-        $this->assertArrayHasKey(121, self::discussions($body), 'the discussion is in the document');
-
-        foreach ($body['included'] ?? [] as $row) {
-            $this->assertFalse($row['type'] === 'posts' && $row['id'] === '121', 'a hidden first post is not served to a member');
+        foreach ($votes as $sql) {
+            $this->assertMatchesRegularExpression('/["`]user_id["`] = \?/', $sql);
         }
     }
 }

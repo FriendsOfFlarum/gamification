@@ -34,6 +34,8 @@ use Flarum\User\User;
 use FoF\Gamification\Api\Controllers;
 use FoF\Gamification\Notification\VoteBlueprint;
 
+$ownVote = fn ($query, Context $context) => $query->where('user_id', $context->getActor()->id ?? 0);
+
 return [
     (new Extend\Frontend('admin'))
         ->css(__DIR__.'/resources/less/admin/extension.less')
@@ -172,6 +174,12 @@ return [
                     // would run the query anyway and match nothing.
                     $query->where('user_id', $context->getActor()->id ?? 0);
                 });
+        })
+        // Without these, serializing the first and last post loads every vote on them.
+        ->endpoint('show', function (Endpoint\Show $endpoint) use ($ownVote) {
+            return $endpoint
+                ->eagerLoadWhere('firstPost.actualvotes', $ownVote)
+                ->eagerLoadWhere('lastPost.actualvotes', $ownVote);
         }),
 
     (new Extend\ApiResource(Resource\PostResource::class))
@@ -179,19 +187,15 @@ return [
         ->endpoint(['index', 'show', 'create', 'update'], function (Endpoint\Index|Endpoint\Show|Endpoint\Create|Endpoint\Update $endpoint) {
             return $endpoint->addDefaultInclude(['user.ranks']);
         })
-        ->endpoint(['index', 'show', 'update'], function (Endpoint\Index|Endpoint\Show|Endpoint\Update $endpoint) {
+        ->endpoint(['index', 'show', 'update'], function (Endpoint\Index|Endpoint\Show|Endpoint\Update $endpoint) use ($ownVote) {
             return $endpoint
-                ->eagerLoadWhere('actualvotes', function ($query, Context $context) {
-                    $query->where('user_id', $context->getActor()->id ?? 0);
-                })
+                ->eagerLoadWhere('actualvotes', $ownVote)
                 // Each post serializes its discussion, whose own vote fields
                 // resolve through that discussion's first post. Without these
                 // the first post and its votes were fetched one discussion at
                 // a time.
                 ->eagerLoad('discussion.firstPost')
-                ->eagerLoadWhere('discussion.firstPost.actualvotes', function ($query, Context $context) {
-                    $query->where('user_id', $context->getActor()->id ?? 0);
-                })
+                ->eagerLoadWhere('discussion.firstPost.actualvotes', $ownVote)
                 // Serializing a voter reads their groups.
                 ->eagerLoadWhenIncluded(['upvotes' => ['upvotes.groups'], 'downvotes' => ['downvotes.groups']]);
         }),
