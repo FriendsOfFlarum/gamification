@@ -12,12 +12,13 @@
 namespace FoF\Gamification\Data;
 
 use Flarum\Gdpr\Data\Type;
+use FoF\Gamification\PointGrant;
 use FoF\Gamification\Rank;
 use FoF\Gamification\Vote;
 
 /**
- * The votes a member has cast, for flarum/gdpr. Their points and last vote time are columns on
- * `users`: its own User type exports both.
+ * The votes a member has cast and the points they were granted, for flarum/gdpr. Their points and
+ * last vote time are columns on `users`: its own User type exports both.
  */
 class Votes extends Type
 {
@@ -53,7 +54,23 @@ class Votes extends Type
             ->map(fn (Rank $rank): array => ['name' => $rank->name, 'points' => $rank->points])
             ->all();
 
-        $files = array_filter(['gamification/votes.json' => $votes, 'gamification/ranks.json' => $ranks]);
+        $grants = PointGrant::query()
+            ->where('user_id', $this->user->id)
+            ->orderBy('id')
+            ->get()
+            ->map(fn (PointGrant $grant): array => [
+                'source'     => $grant->source,
+                'reason'     => $grant->reason,
+                'points'     => $grant->points,
+                'granted_at' => $grant->created_at?->toAtomString(),
+            ])
+            ->all();
+
+        $files = array_filter([
+            'gamification/votes.json'          => $votes,
+            'gamification/ranks.json'          => $ranks,
+            'gamification/granted-points.json' => $grants,
+        ]);
 
         return $files ? array_map(
             fn (string $name, array $data): array => [$name => $this->encodeForExport($data)],
@@ -64,7 +81,7 @@ class Votes extends Type
 
     public function anonymize(): void
     {
-        // The votes stay, belonging to the anonymised account, so other members keep their points.
+        // Votes and grants stay with the anonymised account: removing its votes would take points from other members.
     }
 
     public function delete(): void

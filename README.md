@@ -6,7 +6,7 @@ A [Flarum](https://flarum.org) extension. Members vote on posts, earn points and
 
 - **Votes:** upvotes and downvotes, or upvotes only, on every post or just the first one of a discussion. You choose which tags have voting, and who may vote, see the totals and see who voted.
 - **Sorting:** sort discussions by votes, or by trending, which weighs the votes on the first post against its age.
-- **Points and ranks:** a member's points are the upvotes minus the downvotes on their posts. Ranks are titles they earn by reaching a number of points, shown next to their name.
+- **Points and ranks:** a member's points are the upvotes minus the downvotes on their posts, plus any that other extensions grant them. Ranks are titles they earn by reaching a number of points, shown next to their name.
 - **Automatic groups:** members join and leave groups as their points change.
 - **Leaderboard:** the best members by posts written, discussions started, or votes received, for a day, a week, a month, a year or all time. Scores can be up to five minutes old.
 
@@ -35,7 +35,7 @@ Upgrading from version 1 or a 2.0 beta? Check the automatic group rules in the s
 All of these are optional:
 
 - **Realtime** or **Pusher**: votes appear on open discussions without a reload. Pusher only does so for posts guests can see.
-- **GDPR**: votes are part of a member's data export, and go when their account is deleted.
+- **GDPR**: votes and granted points are part of a member's data export, and go when their account is deleted.
 - **Audit**: changes to ranks, and converting likes, are logged.
 - **Suspend**: suspended members can be left off the leaderboard.
 - **Likes**: existing likes can be converted into upvotes.
@@ -67,6 +67,32 @@ return [
         ]),
 ];
 ```
+
+### Granting points from another extension
+
+A member's points are recounted from the votes on their posts, so writing to `users.votes` directly does not last. To give points for something else, such as a completed quest, use the `PointGrants` service:
+
+```php
+use FoF\Gamification\PointGrants;
+
+$grants = resolve(PointGrants::class);
+
+// Give 10 points, once: granting the same source and reason again does
+// nothing and returns false. Points may be negative, but not zero.
+$grants->grant($user, 'my-extension', 'quest:42', 10);
+
+// Take them back. Returns false if there was nothing to revoke.
+$grants->revoke($user, 'my-extension', 'quest:42');
+
+// Everything the member has been granted, across all extensions.
+$grants->total($user);
+```
+
+`source` names your extension (up to 100 characters) and `reason` what the points were for (up to 150). Use plain machine-readable reasons such as `quest:42`, with nothing personal or internal in them: members see both in their data export, and they stay when an account is anonymized. On MySQL, reasons that differ only in letter case or accents count as the same grant. When a grant or revocation changes a member's total, their ranks are updated and `FoF\Gamification\Events\UserPointsUpdated` is dispatched, as for a vote. If you use a database transaction of your own, grant after it commits: inside it, the recount can miss votes and grants made in the meantime. A member's grants are deleted with them.
+
+Granted points count towards ranks and automatic groups, not the leaderboard: its Score ranking is upvotes minus downvotes. To rank members by what your extension rewards, add a ranking of your own (above).
+
+If gamification is optional for your extension, grant only while it is enabled: register the listener that does it inside `whenExtensionEnabled('fof-gamification', …)`, as above, or check `ExtensionManager::isEnabled('fof-gamification')`. The class can be loaded while the extension is disabled, but its table may not exist. `PointGrants` is new in 2.1: to support 2.0 as well, also check `class_exists(PointGrants::class)`.
 
 ### Links
 
