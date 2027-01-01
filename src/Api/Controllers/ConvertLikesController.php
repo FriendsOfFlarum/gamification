@@ -22,6 +22,7 @@ use Laminas\Diactoros\Response\EmptyResponse;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Throwable;
 
 class ConvertLikesController implements RequestHandlerInterface
 {
@@ -42,8 +43,17 @@ class ConvertLikesController implements RequestHandlerInterface
         // Once done the status is the number converted, which may be zero.
         if ($this->settings->get(self::STATUS) === null && Likes::exist()) {
             $this->settings->set(self::STATUS, 'converting');
+
+            try {
+                $this->queue->push(new ConvertLikesToUpvotes());
+            } catch (Throwable $e) {
+                // Never queued, so the job can't say that it failed.
+                $this->settings->delete(self::STATUS);
+
+                throw $e;
+            }
+
             $this->events->dispatch(new LikesConversionStarted($actor));
-            $this->queue->push(new ConvertLikesToUpvotes());
         }
 
         return new EmptyResponse();

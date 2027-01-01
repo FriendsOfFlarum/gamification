@@ -12,7 +12,6 @@ import ExcludedUsersSetting from './components/ExcludedUsersSetting';
 import VoteIconSetting from './components/VoteIconSetting';
 
 export interface SettingFieldAttrs extends ComponentAttrs {
-  /** The setting's value as it will be saved. */
   value: Stream<string>;
   'aria-label'?: string;
 }

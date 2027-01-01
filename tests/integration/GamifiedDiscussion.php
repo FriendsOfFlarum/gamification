@@ -20,7 +20,7 @@ use Flarum\User\User;
 use FoF\Gamification\EnabledTags;
 
 /**
- * A discussion in a tag with voting enabled: its first post is the author's (2), its reply the voter's (3).
+ * A discussion in a tag with voting enabled: both of its posts are the author's (2).
  */
 trait GamifiedDiscussion
 {

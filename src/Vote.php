@@ -67,17 +67,6 @@ class Vote extends AbstractModel
         return $query->sum('value');
     }
 
-    public static function updateUserVotes(User $user): User
-    {
-        $user->votes = self::calculate(
-            self::query()
-                ->join('posts', 'posts.id', '=', 'post_votes.post_id')
-                ->where('posts.user_id', $user->id)
-        );
-
-        return $user;
-    }
-
     public static function updateDiscussionVotes(Discussion $discussion): Discussion
     {
         $discussion->votes = self::calculate(['post_id' => $discussion->first_post_id]);

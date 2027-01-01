@@ -12,10 +12,8 @@
 namespace FoF\Gamification\Data;
 
 use Flarum\Gdpr\Data\Type;
-use FoF\Gamification\Jobs\RecountPoints;
 use FoF\Gamification\Rank;
 use FoF\Gamification\Vote;
-use Illuminate\Contracts\Queue\Queue;
 
 /**
  * The votes a member has cast, for flarum/gdpr. Their points and last vote time are columns on
@@ -43,7 +41,7 @@ class Votes extends Type
             ->map(fn (Vote $vote): array => [
                 'post_id'  => $vote->post_id,
                 'vote'     => $vote->isUpvote() ? 'up' : 'down',
-                // Changing a vote updates it.
+                // The row is reused when a member votes again, so its creation may be an earlier vote.
                 'voted_at' => ($vote->updated_at ?? $vote->created_at)?->toAtomString(),
             ])
             ->all();
@@ -71,13 +69,6 @@ class Votes extends Type
 
     public function delete(): void
     {
-        $recount = RecountPoints::forVotesBy($this->user);
-
-        // Explicitly, not by the foreign key's cascade: SQLite doesn't always enforce it.
-        Vote::query()->where('user_id', $this->user->id)->delete();
-
-        $this->user->getConnection()->table('rank_users')->where('user_id', $this->user->id)->delete();
-
-        $recount->queueOn(resolve(Queue::class));
+        // RecountProvider does it when the account goes, which flarum/gdpr does last.
     }
 }

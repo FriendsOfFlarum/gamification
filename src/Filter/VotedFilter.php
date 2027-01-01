@@ -40,8 +40,8 @@ class VotedFilter implements FilterInterface
 
     public function filter(SearchState $state, array|string $value, bool $negate): void
     {
-        $votedIds = $this->asKey($value, new User());
         $actor = $state->getActor();
+        $votedIds = User::query()->whereVisibleTo($actor)->whereKey($this->asKey($value, new User()))->pluck('id')->all();
         $query = $state->getQuery();
 
         $query

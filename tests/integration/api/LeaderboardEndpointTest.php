@@ -371,6 +371,22 @@ class LeaderboardEndpointTest extends EnhancedTestCase
     }
 
     #[Test]
+    public function highlights_leave_out_members_the_actor_may_not_see()
+    {
+        $this->extend((new Extend\ModelVisibility(User::class))->scope(
+            fn (User $actor, $query) => $query->when($actor->id === 3, fn ($query) => $query->where('users.id', '!=', 4))
+        ));
+        $this->boot();
+        // A second day makes bob the most consistent.
+        $this->prepareDatabase(['post_votes' => [['id' => 7, 'post_id' => 2, 'user_id' => 1, 'value' => 1, 'created_at' => Carbon::now()->subDay()->toDateTimeString()]]]);
+
+        $names = fn (int $actor) => array_column($this->get(['filter' => ['metric' => 'votes', 'period' => 'month']], $actor)['meta']['highlights'], 'username');
+
+        $this->assertContains('bob', $names(1));
+        $this->assertNotContains('bob', $names(3));
+    }
+
+    #[Test]
     public function members_the_actor_may_not_see_are_left_out()
     {
         $this->extend((new Extend\ModelVisibility(User::class))->scope(fn ($actor, $query) => $query->where('users.id', '!=', 4)));
@@ -379,6 +395,5 @@ class LeaderboardEndpointTest extends EnhancedTestCase
         $body = $this->get(['filter' => ['metric' => 'votes', 'period' => 'all']]);
 
         $this->assertSame(['5', '3'], array_map(fn ($row) => $row['relationships']['user']['data']['id'], $body['data']));
-        $this->assertNotContains('bob', array_column($body['meta']['highlights'] ?? [], 'username'));
     }
 }

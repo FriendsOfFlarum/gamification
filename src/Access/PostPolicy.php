@@ -37,21 +37,23 @@ class PostPolicy extends AbstractPolicy
 
     public function vote(User $actor, Post $post): string|bool|null
     {
-        // Availability first, and deliberately before any permission check:
-        // this gate applies to admins too, who bypass permissions entirely.
-        if (!$this->tags->allowsPost($post)) {
-            return $this->deny();
-        }
-
-        if ($post->number !== 1 && $this->isFirstPostOnlyMode()) {
-            return $this->deny();
-        }
-
         if ($actor->id === $post->user_id && !$this->voteForSelfEnabled()) {
             return $this->deny();
         }
 
-        return $actor->can('votePosts', $post->discussion);
+        return $this->allowsVotes($actor, $post);
+    }
+
+    /**
+     * Whether the actor could vote on the post were it somebody else's.
+     */
+    public function allowsVotes(User $actor, Post $post): bool
+    {
+        // Availability first, and deliberately before any permission check:
+        // this gate applies to admins too, who bypass permissions entirely.
+        return $this->tags->allowsPost($post)
+            && ($post->number === 1 || !$this->isFirstPostOnlyMode())
+            && $actor->can('votePosts', $post->discussion);
     }
 
     public function canSeeVotes(User $actor, Post $post): string|bool|null

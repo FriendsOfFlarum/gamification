@@ -46,12 +46,14 @@ it('lists the group rules, with a blank row to add one', () => {
   expect(setting.find('tbody input').map((input: any) => input.value)).toEqual(['20', '', '', '']);
 });
 
-it('saves only the field that was changed', () => {
+it('saves only the field that was changed', async () => {
   const save = jest.spyOn(app.store.getById('ranks', '2') as any, 'save').mockResolvedValue(undefined);
   const list = mq(RankList);
 
   list.find('.RankList-name')[0].value = 'Fresh';
   list.trigger('.RankList-name', 'change');
+
+  await new Promise((resolve) => setTimeout(resolve));
 
   expect(save).toHaveBeenCalledWith({ name: 'Fresh' });
 });

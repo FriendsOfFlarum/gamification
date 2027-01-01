@@ -35,6 +35,11 @@ interface MetricOption {
  */
 export default class RankingsPage extends Page<IPageAttrs> {
   protected entries: LeaderboardEntry[] = [];
+  protected limit = 20;
+
+  /** Not the number of entries: members the viewer may not see are left out of them. */
+  protected offset = 0;
+
   protected loading = true;
   protected loadingMore = false;
   protected jumping = false;
@@ -93,13 +98,14 @@ export default class RankingsPage extends Page<IPageAttrs> {
     return this.metrics().find((metric) => metric.key === this.metric);
   }
 
-  protected load(offset = 0) {
+  protected load() {
     return app.store
       .find<LeaderboardEntry[]>('leaderboard-entries', {
         filter: { metric: this.metric, period: this.period },
-        page: { offset, limit: 20 },
+        page: { offset: this.offset, limit: this.limit },
       })
       .then((results) => {
+        this.offset += this.limit;
         this.entries.push(...results);
 
         // Trust the API's order rather than re-sorting here: sorting each
@@ -120,7 +126,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
   protected loadMore() {
     this.loadingMore = true;
 
-    this.load(this.entries.length).then(() => {
+    this.load().then(() => {
       this.loadingMore = false;
       m.redraw();
     });
@@ -167,8 +173,8 @@ export default class RankingsPage extends Page<IPageAttrs> {
     // before the board can disagree with it — a vote landing in between —
     // and without that guard the loop would keep asking for pages that are
     // not there.
-    while (this.entries.length < this.standing.position && this.hasMore) {
-      await this.load(this.entries.length);
+    while (this.offset < this.standing.position && this.hasMore) {
+      await this.load();
     }
 
     this.jumping = false;
@@ -260,7 +266,6 @@ export default class RankingsPage extends Page<IPageAttrs> {
     });
   }
 
-  /** The awards someone who joined this week can still win, unlike the podium. */
   protected highlightItems(): ItemList<Mithril.Children> {
     const items = new ItemList<Mithril.Children>();
     const { climber, consistent, newcomer } = this.highlights;

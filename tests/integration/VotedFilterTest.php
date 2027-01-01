@@ -13,6 +13,7 @@ namespace FoF\Gamification\Tests\integration;
 
 use Carbon\Carbon;
 use Flarum\Discussion\Discussion;
+use Flarum\Extend;
 use Flarum\Group\Group;
 use Flarum\Post\Post;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
@@ -156,21 +157,32 @@ class VotedFilterTest extends TestCase
         $ids = range(10, 17);
 
         $this->prepareDatabase([
-            User::class       => array_map(fn (int $id) => ['id' => $id, 'username' => "user$id", 'email' => "user$id@machine.local", 'is_email_confirmed' => 1], $ids),
+            User::class       => array_map(fn (int $id) => ['id' => $id, 'username' => "user$id", 'email' => "user$id@machine.local", 'is_email_confirmed' => 1], range(10, 27)),
             Discussion::class => array_map(fn (int $id) => ['id' => $id, 'title' => "Discussion $id", 'created_at' => $now, 'last_posted_at' => $now, 'user_id' => $id, 'first_post_id' => $id, 'comment_count' => 1], $ids),
             'discussion_tag'  => array_map(fn (int $id) => ['discussion_id' => $id, 'tag_id' => self::GAMIFIED_TAG], $ids),
             Post::class       => array_map(fn (int $id) => ['id' => $id, 'discussion_id' => $id, 'number' => 1, 'created_at' => $now, 'user_id' => $id, 'type' => 'comment', 'content' => '<t><p>post</p></t>'], $ids),
             'post_votes'      => [
                 ...array_map(fn (int $id) => ['post_id' => $id, 'user_id' => self::VOTER, 'value' => 1], $ids),
                 ...array_map(fn (int $id) => ['post_id' => 1, 'user_id' => $id, 'value' => 1], $ids),
+                ...array_map(fn (int $id) => ['post_id' => 1, 'user_id' => $id + 10, 'value' => -1], $ids),
             ],
         ]);
 
         $this->assertCount(9, $this->votedOn(self::VOTER, self::AUTHOR));
 
         $response = $this->send($this->request('GET', '/api/posts/1', ['authenticatedAs' => self::AUTHOR])
-            ->withQueryParams(['include' => 'upvotes']));
+            ->withQueryParams(['include' => 'upvotes,downvotes']));
 
-        $this->assertCount(9, json_decode((string) $response->getBody(), true)['data']['relationships']['upvotes']['data']);
+        $relationships = json_decode((string) $response->getBody(), true)['data']['relationships'];
+        $this->assertCount(9, $relationships['upvotes']['data']);
+        $this->assertCount(8, $relationships['downvotes']['data']);
+    }
+
+    #[Test]
+    public function it_says_nothing_about_a_member_the_actor_may_not_see(): void
+    {
+        $this->extend((new Extend\ModelVisibility(User::class))->scope(fn ($actor, $query) => $query->where('users.id', '!=', self::VOTER)));
+
+        $this->assertSame([], $this->votedOn(self::VOTER, self::AUTHOR));
     }
 }

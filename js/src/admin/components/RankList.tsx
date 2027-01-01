@@ -21,6 +21,9 @@ export default class RankList extends Component {
 
   protected loading = false;
 
+  /** One at a time: each response replaces the whole rank. */
+  protected saving: Promise<unknown> = Promise.resolve();
+
   view() {
     return (
       <div className="Form-group RankList">
@@ -28,33 +31,53 @@ export default class RankList extends Component {
 
         {this.ranks().map((rank) => (
           <div className="RankList-row" key={rank.id()}>
-            {this.fields(
-              { points: rank.points(), name: rank.name(), color: rank.color(), ...this.drafts[rank.id()!] },
-              (changes) => (this.drafts[rank.id()!] = { ...this.drafts[rank.id()!], ...changes }),
-              (key) => this.save(rank, key)
-            ).toArray()}
-            <Button
-              className="Button Button--icon"
-              icon="fas fa-times"
-              aria-label={extractText(this.trans('delete', { rank: rank.name() }))}
-              onclick={() => this.delete(rank)}
-            />
+            {this.rankItems(rank).toArray()}
           </div>
         ))}
 
-        <div className="RankList-row">
-          {this.fields(this.newRank, (changes) => Object.assign(this.newRank, changes)).toArray()}
-          <Button
-            className="Button Button--primary Button--icon"
-            icon="fas fa-plus"
-            aria-label={extractText(this.trans('add'))}
-            loading={this.loading}
-            disabled={this.newRank.points === '' || !this.newRank.name || !this.newRank.color}
-            onclick={this.add.bind(this)}
-          />
-        </div>
+        <div className="RankList-row">{this.newRankItems().toArray()}</div>
       </div>
     );
+  }
+
+  protected rankItems(rank: Rank): ItemList<Mithril.Children> {
+    const id = rank.id()!;
+
+    const items = this.fields(
+      { points: rank.points(), name: rank.name(), color: rank.color(), ...this.drafts[id] },
+      (changes) => (this.drafts[id] = { ...this.drafts[id], ...changes }),
+      (key) => this.save(rank, key)
+    );
+
+    items.add(
+      'delete',
+      <Button
+        className="Button Button--icon"
+        icon="fas fa-times"
+        aria-label={extractText(this.trans('delete', { rank: rank.name() }))}
+        onclick={() => this.delete(rank)}
+      />
+    );
+
+    return items;
+  }
+
+  protected newRankItems(): ItemList<Mithril.Children> {
+    const items = this.fields(this.newRank, (changes) => Object.assign(this.newRank, changes));
+
+    items.add(
+      'add',
+      <Button
+        className="Button Button--primary Button--icon"
+        icon="fas fa-plus"
+        aria-label={extractText(this.trans('add'))}
+        loading={this.loading}
+        disabled={this.newRank.points === '' || !this.newRank.name || !this.newRank.color}
+        onclick={this.add.bind(this)}
+      />
+    );
+
+    return items;
   }
 
   protected fields(rank: RankData, update: (changes: Partial<RankData>) => void, commit?: (key: keyof RankData) => void) {
@@ -82,8 +105,8 @@ export default class RankList extends Component {
     const id = rank.id()!;
     const value = this.drafts[id]?.[key];
 
-    rank
-      .save({ [key]: value })
+    this.saving = this.saving
+      .then(() => rank.save({ [key]: value }))
       // The request's own error alert says what was wrong; the field goes back to what is saved.
       .catch(() => {})
       .then(() => {

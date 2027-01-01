@@ -26,7 +26,7 @@ class UpdateAutoAssignedGroups
 
     public function handle(UserPointsUpdated $event): void
     {
-        if (json_decode($this->settings->get('fof-gamification.autoAssignedGroups') ?: '[]', true)) {
+        if (AutoAssignUserGroups::rules($this->settings)) {
             $this->queue->push((new AutoAssignUserGroups($event->user))->afterCommit());
         }
     }

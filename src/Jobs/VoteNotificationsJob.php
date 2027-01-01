@@ -13,6 +13,8 @@ namespace FoF\Gamification\Jobs;
 
 use Flarum\Notification\Notification;
 use Flarum\Notification\NotificationSyncer;
+use Flarum\Post\Post;
+use Flarum\User\User;
 use FoF\Gamification\Notification\VoteBlueprint;
 use FoF\Gamification\Vote;
 use Illuminate\Bus\Queueable;
@@ -45,29 +47,36 @@ class VoteNotificationsJob implements ShouldQueue
 
         $user = $post->user;
 
-        $notif = Notification::query()->where([
+        $existing = Notification::query()->where([
             'from_user_id'  => $voter->id,
             'type'          => 'vote',
             'subject_id'    => $post->id,
         ])->first();
 
-        if ($notif) {
-            if ($this->vote->value === 0) {
-                $notif->delete();
-            } else {
-                /** @phpstan-ignore-next-line */
-                $notif->data = $this->vote->value;
-                $notif->save();
-            }
-        } elseif ($user && $user->id !== $voter->id && $this->vote->value !== 0) {
-            if ($post->isVisibleTo($user) && $user->can('canSeeVoters', $post)) {
-                if ($this->vote->value === 1 && $user->can('upvote_notifications', $post->discussion) || $this->vote->value === -1 && $user->can('downvote_notifications', $post->discussion)) {
-                    $notifications->sync(
-                        new VoteBlueprint($this->vote),
-                        [$user]
-                    );
-                }
-            }
+        if (!$user || !$this->mayBeTold($user, $post, $voter)) {
+            $existing?->delete();
+        } elseif ($existing) {
+            /** @phpstan-ignore-next-line */
+            $existing->data = $this->vote->value;
+            $existing->save();
+        } else {
+            $notifications->sync(new VoteBlueprint($this->vote), [$user]);
         }
+    }
+
+    protected function mayBeTold(User $user, Post $post, User $voter): bool
+    {
+        $permission = match ($this->vote->value) {
+            1       => 'upvote_notifications',
+            -1      => 'downvote_notifications',
+            default => null,
+        };
+
+        return $permission !== null
+            && $user->id !== $voter->id
+            && $post->isVisibleTo($user)
+            && $user->can('canSeeVoters', $post)
+            && $user->can($permission, $post->discussion)
+            && User::query()->whereVisibleTo($user)->whereKey($voter->id)->exists();
     }
 }

@@ -28,13 +28,15 @@ php flarum migrate
 php flarum cache:clear
 ```
 
+Upgrading from version 1 or a 2.0 beta? Check the automatic group rules in the settings first. Rules saved there were never applied before; now members join and leave those groups, and gain their permissions, as their points change.
+
 ### Works with
 
 All of these are optional:
 
-- **Realtime** or **Pusher**: votes appear on open discussions without a reload.
+- **Realtime** or **Pusher**: votes appear on open discussions without a reload. Pusher only does so for posts guests can see.
 - **GDPR**: votes are part of a member's data export, and go when their account is deleted.
-- **Audit**: changes to ranks are logged.
+- **Audit**: changes to ranks, and converting likes, are logged.
 - **Suspend**: suspended members can be left off the leaderboard.
 - **Likes**: existing likes can be converted into upvotes.
 - **MCP**: AI assistants can read the ranks and the leaderboard, and vote as the member they act for.

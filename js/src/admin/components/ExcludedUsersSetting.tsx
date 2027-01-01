@@ -109,7 +109,10 @@ export default class ExcludedUsersSetting extends Component<SettingFieldAttrs> {
             app.modal.show(() => import('flarum/common/components/UserSelectionModal'), {
               selected: this.selectedUsers(),
               onsubmit: (users: User[]) => {
-                this.setIds(users.map((user) => String(user.id())));
+                const known = this.selectedUsers().map((user) => String(user.id()));
+                const unresolved = this.ids().filter((id) => !known.includes(id));
+
+                this.setIds([...unresolved, ...users.map((user) => String(user.id()))]);
                 users.forEach((user) => {
                   this.resolved[String(user.id())] = user;
                 });

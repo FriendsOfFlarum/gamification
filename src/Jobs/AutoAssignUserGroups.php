@@ -38,19 +38,50 @@ class AutoAssignUserGroups implements ShouldQueue
     ) {
     }
 
+    /**
+     * @return array<int, array{groupId?: int, minPoints?: int|null, maxPoints?: int|null}>
+     */
+    public static function rules(SettingsRepositoryInterface $settings): array
+    {
+        return json_decode($settings->get('fof-gamification.autoAssignedGroups') ?: '[]', true) ?: [];
+    }
+
     public function handle(SettingsRepositoryInterface $settings, Dispatcher $dispatcher): void
     {
-        if ($this->user->isAdmin()) {
+        $entries = self::rules($settings);
+
+        if ($entries === []) {
             return;
         }
 
-        $entries = json_decode($settings->get('fof-gamification.autoAssignedGroups') ?: '[]', true);
+        // Locked, so that two workers can't each decide from points the other has since replaced.
+        $oldGroups = $this->user->getConnection()->transaction(function () use ($entries) {
+            $user = User::query()->lockForUpdate()->find($this->user->id);
 
-        // If there are no entries, or if the subject user is an admin, we can skip this job
-        if (empty($entries)) {
-            return;
+            if (!$user || $user->isAdmin()) {
+                return null;
+            }
+
+            $this->user = $user;
+
+            return $this->assign($entries);
+        });
+
+        if ($oldGroups !== null) {
+            // Must trigger both our custom event and Flarum original event
+            // because event listeners don't automatically receive our custom event even if it extends the original
+            $dispatcher->dispatch(new GroupsAutomaticallyChanged($this->user, $oldGroups));
+            $dispatcher->dispatch(new GroupsChanged($this->user, $oldGroups));
         }
+    }
 
+    /**
+     * @param array<int, array{groupId?: int, minPoints?: int|null, maxPoints?: int|null}> $entries
+     *
+     * @return Group[]|null the groups before, if they changed
+     */
+    protected function assign(array $entries): ?array
+    {
         $groupsToAdd = [];
         $groupsToRemove = [];
 
@@ -103,24 +134,21 @@ class AutoAssignUserGroups implements ShouldQueue
         $this->statsAdded = count($groupsToAdd);
         $this->statsRemoved = count($groupsToRemove);
 
-        if ($this->statsAdded + $this->statsRemoved > 0) {
-            $oldGroups = $this->user->groups->all();
-
-            if ($this->statsAdded > 0) {
-                $this->user->groups()->syncWithoutDetaching($groupsToAdd);
-            }
-
-            if ($this->statsRemoved > 0) {
-                $this->user->groups()->detach($groupsToRemove);
-            }
-
-            // Same as in EditUserHandler. Avoids any issue with extensions using the old relation data that was previously loaded
-            $this->user->unsetRelation('groups');
-
-            // Must trigger both our custom event and Flarum original event
-            // because event listeners don't automatically receive our custom event even if it extends the original
-            $dispatcher->dispatch(new GroupsAutomaticallyChanged($this->user, $oldGroups));
-            $dispatcher->dispatch(new GroupsChanged($this->user, $oldGroups));
+        if ($this->statsAdded + $this->statsRemoved === 0) {
+            return null;
         }
+
+        $oldGroups = $this->user->groups->all();
+
+        $this->user->groups()->syncWithoutDetaching($groupsToAdd);
+
+        if ($groupsToRemove) {
+            $this->user->groups()->detach($groupsToRemove);
+        }
+
+        // Same as in EditUserHandler. Avoids any issue with extensions using the old relation data that was previously loaded
+        $this->user->unsetRelation('groups');
+
+        return $oldGroups;
     }
 }

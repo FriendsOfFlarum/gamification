@@ -12,6 +12,7 @@
 namespace FoF\Gamification\Tests\integration;
 
 use Flarum\Audit\Testing\InteractsWithAuditLog;
+use Flarum\Gdpr\Data\Posts;
 use Flarum\Gdpr\DataProcessor;
 use Flarum\Gdpr\Testing\InteractsWithGdpr;
 use Flarum\Mcp\Capability\CapabilityRegistry;
@@ -111,10 +112,6 @@ class IntegrationsTest extends EnhancedTestCase
         $type->anonymize();
         $this->assertSame(1, $this->database()->table('post_votes')->count());
 
-        $type->delete();
-        $this->assertSame(0, $this->database()->table('post_votes')->count());
-        $this->assertNull($type->export());
-
         $this->assertContains('last_vote_time', $this->app()->getContainer()->make(DataProcessor::class)->getPiiKeysForSerialization());
 
         foreach ([$type::exportDescription(), $type::anonymizeDescription(), $type::deleteDescription()] as $description) {
@@ -144,7 +141,7 @@ class IntegrationsTest extends EnhancedTestCase
         $exported = $this->gdprDataType(Votes::class, self::AUTHOR)->export();
         $this->assertSame([['name' => 'Rookie', 'points' => 1]], json_decode($exported[0]['gamification/ranks.json'], true));
 
-        $this->gdprDataType(Votes::class, self::VOTER)->delete();
+        $this->erase(self::VOTER);
 
         $this->assertSame(0, $this->points(self::AUTHOR));
         $this->assertSame([], $this->rankIds(self::AUTHOR));
@@ -180,5 +177,29 @@ class IntegrationsTest extends EnhancedTestCase
             [(string) self::GAMIFIED_TAG, (string) self::PLAIN_TAG],
             json_decode($this->database()->table('settings')->where('key', EnabledTags::SETTING)->value('value'), true)
         );
+    }
+
+    #[Test]
+    public function erasing_who_started_a_discussion_recounts_it_from_the_post_that_is_first_then(): void
+    {
+        $this->extension('flarum-gdpr');
+
+        $this->vote(self::VOTER, 'up');
+        $this->database()->table('posts')->where('id', 2)->update(['user_id' => self::VOTER]);
+
+        $this->erase(self::AUTHOR);
+
+        $discussion = $this->database()->table('discussions')->find(1);
+        $this->assertSame(2, (int) $discussion->first_post_id);
+        $this->assertSame(0, (int) $discussion->votes);
+        $this->assertSame(0.0, (float) $discussion->trending);
+        $this->assertSame(0, $this->database()->table('rank_users')->count());
+    }
+
+    private function erase(int $userId): void
+    {
+        foreach ([Votes::class, Posts::class, \Flarum\Gdpr\Data\User::class] as $type) {
+            $this->gdprDataType($type, $userId)->delete();
+        }
     }
 }

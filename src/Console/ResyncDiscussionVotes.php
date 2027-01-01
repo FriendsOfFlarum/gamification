@@ -13,8 +13,8 @@ namespace FoF\Gamification\Console;
 
 use Flarum\Discussion\Discussion;
 use FoF\Gamification\Gamification;
-use FoF\Gamification\Vote;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Collection;
 
 class ResyncDiscussionVotes extends Command
 {
@@ -34,14 +34,10 @@ class ResyncDiscussionVotes extends Command
 
         $this->output->progressStart(Discussion::query()->count());
 
-        Discussion::query()->each(function (Discussion $discussion) {
-            $this->gamification->calculateTrending(Vote::updateDiscussionVotes($discussion));
+        Discussion::query()->chunkById(Gamification::CHUNK_SIZE, function (Collection $discussions) {
+            $this->updateCount += $this->gamification->recountDiscussions($discussions);
 
-            if ($discussion->wasChanged()) {
-                $this->updateCount++;
-            }
-
-            $this->output->progressAdvance();
+            $this->output->progressAdvance($discussions->count());
         });
 
         $this->output->progressFinish();

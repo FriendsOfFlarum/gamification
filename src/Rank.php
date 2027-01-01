@@ -80,11 +80,6 @@ class Rank extends AbstractModel
         return $this;
     }
 
-    public static function syncFor(User $user): void
-    {
-        $user->ranks()->sync(self::query()->where('points', '<=', $user->votes)->pluck('id'));
-    }
-
     public function users(): \Illuminate\Database\Eloquent\Relations\BelongsToMany
     {
         return $this->belongsToMany(User::class);

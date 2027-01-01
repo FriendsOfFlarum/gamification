@@ -167,7 +167,7 @@ fof-gamification:
         help: >
           Members are added to or removed from these groups when their points change.
           After changing the rules, run <code>php flarum fof:gamification:assign-groups</code> to apply them to everyone.
-          To retire a rule, clear both of its values, save and run the command, which takes everyone out of the group. Then delete the rule.
+          Members belong to a group when they match any of its rules. To retire a group, clear both values of all its rules, save and run the command, which takes everyone out of it. Then delete the rules.
         choose: Choose a group
         column:
           group: Group
@@ -188,10 +188,7 @@ fof-gamification:
   lib:
     leaderboard:
       metric:
-        # Both vote metrics count votes *received* on the member's own posts,
-        # never votes they cast. The distinction between them is the
-        # arithmetic, so the names have to carry it: otherwise the same person
-        # shows two very different numbers with nothing to explain why.
+        # Both count the votes received on the member's own posts; only the score subtracts downvotes.
         votes: Score (upvotes minus downvotes)
         upvotes: Upvotes received
         posts: Posts written

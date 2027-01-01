@@ -17,8 +17,7 @@ use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 
 /**
- * What flarum/audit records: admin changes to the ranks, and converting likes. Votes are left out, there are far too many
- * to be useful.
+ * Votes are left out, there are far too many to be useful.
  */
 class AuditIntegration
 {

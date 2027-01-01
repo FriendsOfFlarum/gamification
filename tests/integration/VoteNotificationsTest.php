@@ -11,6 +11,7 @@
 
 namespace FoF\Gamification\Tests\integration;
 
+use Flarum\Extend;
 use Flarum\Locale\TranslatorInterface;
 use Flarum\Mail\SafeSubstitution;
 use Flarum\Notification\NotificationMailer;
@@ -103,6 +104,29 @@ class VoteNotificationsTest extends EnhancedTestCase
         $this->database()->table('discussions')->where('id', 1)->update(['is_private' => 1]);
 
         $this->app()->getContainer()->call([new VoteNotificationsJob(Vote::query()->firstOrFail()), 'handle']);
+
+        $this->assertSame(0, $this->voteNotifications());
+    }
+
+    #[Test]
+    public function a_changed_vote_withdraws_the_notification_once_the_author_may_not_see_the_post(): void
+    {
+        $this->vote(self::VOTER, 'up');
+        $this->assertSame(1, $this->voteNotifications());
+
+        $this->database()->table('discussions')->where('id', 1)->update(['is_private' => 1]);
+        $this->database()->table('post_votes')->update(['value' => -1]);
+        $this->app()->getContainer()->call([new VoteNotificationsJob(Vote::query()->firstOrFail()), 'handle']);
+
+        $this->assertSame(0, $this->voteNotifications());
+    }
+
+    #[Test]
+    public function the_author_is_not_told_about_a_voter_they_may_not_see(): void
+    {
+        $this->extend((new Extend\ModelVisibility(User::class))->scope(fn ($actor, $query) => $query->where('users.id', '!=', self::VOTER)));
+
+        $this->vote(self::VOTER, 'up');
 
         $this->assertSame(0, $this->voteNotifications());
     }

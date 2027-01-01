@@ -12,6 +12,9 @@
 namespace FoF\Gamification\Tests\integration;
 
 use Carbon\Carbon;
+use Flarum\User\User;
+use Flarum\Post\Post;
+use Flarum\Discussion\Discussion;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use FoF\Gamification\Console\ResyncDiscussionVotes;
 use FoF\Gamification\Console\ResyncUserVotes;
@@ -246,5 +249,59 @@ class PointRecountTest extends EnhancedTestCase
 
         $this->assertSame([1], $this->rankIds(self::AUTHOR));
         $this->assertGreaterThan(0, (float) $this->database()->table('discussions')->where('id', 1)->value('trending'));
+    }
+
+    #[Test]
+    public function a_vote_that_was_already_there_keeps_its_date_when_likes_are_converted(): void
+    {
+        $this->extension('flarum-likes');
+        $this->prepareDatabase([
+            'post_likes' => [['post_id' => 1, 'user_id' => self::VOTER, 'created_at' => Carbon::now()]],
+            'post_votes' => [['post_id' => 1, 'user_id' => self::VOTER, 'value' => 1, 'created_at' => '2024-01-01 00:00:00', 'updated_at' => '2024-01-01 00:00:00']],
+        ]);
+
+        $this->app()->getContainer()->call([new ConvertLikesToUpvotes(), 'handle']);
+
+        $this->assertStringStartsWith('2024-01-01', $this->database()->table('post_votes')->value('updated_at'));
+    }
+
+    /**
+     * Every changed total is a row of its own to write.
+     */
+    protected function allowedRepeatedQueries(): array
+    {
+        $updates = [
+            'update "users" set "votes" = ? where "id" = ?',
+            'update "discussions" set "votes" = ? where "id" = ?',
+        ];
+
+        return [...$updates, ...str_replace('"', '`', $updates)];
+    }
+
+    #[Test]
+    public function deleting_a_discussion_or_a_voter_does_not_query_per_author(): void
+    {
+        $ids = range(10, 17);
+        $now = Carbon::now()->toDateTimeString();
+
+        $this->prepareDatabase([
+            User::class       => array_map(fn (int $id) => ['id' => $id, 'username' => "user$id", 'email' => "user$id@machine.local", 'is_email_confirmed' => 1], $ids),
+            Discussion::class => array_map(fn (int $id) => ['id' => $id, 'title' => "Discussion $id", 'created_at' => $now, 'last_posted_at' => $now, 'user_id' => $id, 'first_post_id' => $id, 'comment_count' => 1, 'votes' => 1], $ids),
+            Post::class       => [
+                ...array_map(fn (int $id) => ['id' => $id, 'discussion_id' => $id, 'number' => 1, 'created_at' => $now, 'user_id' => $id, 'type' => 'comment', 'content' => '<t><p>post</p></t>'], $ids),
+                ...array_map(fn (int $id) => ['id' => $id + 100, 'discussion_id' => 1, 'number' => $id, 'created_at' => $now, 'user_id' => $id, 'type' => 'comment', 'content' => '<t><p>post</p></t>'], $ids),
+            ],
+            'post_votes'      => [
+                ...array_map(fn (int $id) => ['post_id' => $id, 'user_id' => self::VOTER, 'value' => 1], $ids),
+                ...array_map(fn (int $id) => ['post_id' => $id + 100, 'user_id' => 1, 'value' => 1], $ids),
+            ],
+        ]);
+
+        foreach (['/api/discussions/1', '/api/users/'.self::VOTER] as $path) {
+            $this->assertSame(204, $this->send($this->request('DELETE', $path, ['authenticatedAs' => 1]))->getStatusCode());
+        }
+
+        $this->assertSame(0, $this->points(17));
+        $this->assertSame(0, (int) $this->database()->table('discussions')->where('id', 17)->value('votes'));
     }
 }

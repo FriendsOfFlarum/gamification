@@ -45,6 +45,8 @@ class RecountPoints implements ShouldQueue
             static::authors(Vote::query()->where('post_votes.user_id', $user->id)->where('posts.user_id', '!=', $user->id)),
             Discussion::query()
                 ->whereIn('first_post_id', Vote::query()->where('user_id', $user->id)->select('post_id'))
+                // flarum/gdpr deletes the member's posts too, and another post becomes the first.
+                ->orWhere(fn (Builder $query) => $query->where('user_id', $user->id)->where('votes', '!=', 0))
                 ->pluck('id')
                 ->all()
         );

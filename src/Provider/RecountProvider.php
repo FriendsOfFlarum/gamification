@@ -34,8 +34,9 @@ class RecountProvider extends AbstractServiceProvider
         });
 
         User::deleted(function (User $user) use ($recounts) {
-            // SQLite doesn't always enforce the foreign key that would do this.
+            // SQLite doesn't always enforce the votes' foreign key, and the ranks have none.
             Vote::query()->where('user_id', $user->id)->delete();
+            $user->getConnection()->table('rank_users')->where('user_id', $user->id)->delete();
 
             $this->queue($recounts[$user] ?? null);
         });

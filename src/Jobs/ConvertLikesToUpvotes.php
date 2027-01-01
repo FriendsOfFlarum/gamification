@@ -11,15 +11,17 @@
 
 namespace FoF\Gamification\Jobs;
 
+use Carbon\Carbon;
 use Flarum\Discussion\Discussion;
 use Flarum\Post\Post;
 use Flarum\Settings\SettingsRepositoryInterface;
+use Flarum\User\User;
 use FoF\Gamification\Gamification;
 use FoF\Gamification\Likes;
 use FoF\Gamification\Vote;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Support\Collection;
+use Illuminate\Database\Eloquent\Collection;
 
 class ConvertLikesToUpvotes implements ShouldQueue
 {
@@ -30,31 +32,40 @@ class ConvertLikesToUpvotes implements ShouldQueue
     public function handle(SettingsRepositoryInterface $settings, Gamification $gamification): void
     {
         $converted = 0;
+        $authors = [];
+        $discussions = [];
 
-        // Likes may have outlived their post or member while flarum/likes was disabled.
-        Likes::query()
-            ->join('posts', 'posts.id', '=', 'post_likes.post_id')
-            ->join('users', 'users.id', '=', 'post_likes.user_id')
-            ->orderBy('post_likes.post_id')
-            ->orderBy('post_likes.user_id')
-            ->select('post_likes.post_id', 'post_likes.user_id')
-            ->toBase()
-            ->chunk(self::CHUNK_SIZE, function (Collection $likes) use (&$converted) {
-                Vote::query()->upsert(
-                    $likes->map(fn (object $like): array => ['post_id' => $like->post_id, 'user_id' => $like->user_id, 'value' => 1])->all(),
-                    ['post_id', 'user_id'],
-                    ['value']
-                );
+        Post::query()
+            ->whereIn('id', Likes::query()->select('post_id'))
+            ->select('id', 'user_id')
+            ->chunkById(self::CHUNK_SIZE, function (Collection $posts) use (&$converted, &$authors, &$discussions) {
+                $now = Carbon::now();
 
-                $converted += $likes->count();
+                $votes = Likes::query()
+                    ->whereIn('post_id', $posts->modelKeys())
+                    // Likes may have outlived their member while flarum/likes was disabled.
+                    ->whereIn('user_id', User::query()->select('id'))
+                    ->toBase()
+                    ->get(['post_id', 'user_id'])
+                    ->map(fn (object $like): array => [
+                        'post_id'    => $like->post_id,
+                        'user_id'    => $like->user_id,
+                        'value'      => 1,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+
+                foreach ($votes->chunk(self::CHUNK_SIZE) as $chunk) {
+                    // The base query, so that a vote that was already there keeps its dates.
+                    Vote::query()->toBase()->upsert($chunk->values()->all(), ['post_id', 'user_id'], ['value']);
+                }
+
+                $converted += $votes->count();
+                $authors += $posts->whereNotNull('user_id')->pluck('user_id', 'user_id')->all();
+                $discussions[] = Discussion::query()->whereIn('first_post_id', $posts->modelKeys())->pluck('id')->all();
             });
 
-        $likedPosts = Likes::query()->select('post_id');
-
-        $gamification->recount(
-            Post::query()->whereIn('id', $likedPosts)->whereNotNull('user_id')->distinct()->pluck('user_id')->all(),
-            Discussion::query()->whereIn('first_post_id', $likedPosts)->pluck('id')->all()
-        );
+        $gamification->recount(array_values($authors), array_merge(...$discussions));
 
         $settings->set('fof-gamification.convertedLikes', $converted);
     }

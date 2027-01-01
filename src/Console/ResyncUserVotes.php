@@ -12,11 +12,9 @@
 namespace FoF\Gamification\Console;
 
 use Flarum\User\User;
-use FoF\Gamification\Events\UserPointsUpdated;
-use FoF\Gamification\Rank;
-use FoF\Gamification\Vote;
+use FoF\Gamification\Gamification;
 use Illuminate\Console\Command;
-use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Database\Eloquent\Collection;
 
 class ResyncUserVotes extends Command
 {
@@ -25,7 +23,7 @@ class ResyncUserVotes extends Command
 
     protected int $updateCount = 0;
 
-    public function __construct(protected Dispatcher $events)
+    public function __construct(protected Gamification $gamification)
     {
         parent::__construct();
     }
@@ -36,23 +34,10 @@ class ResyncUserVotes extends Command
 
         $this->output->progressStart(User::query()->count());
 
-        User::query()->each(function (User $user) {
-            $pre = $user->votes;
-            $user = Vote::updateUserVotes($user);
+        User::query()->chunkById(Gamification::CHUNK_SIZE, function (Collection $users) {
+            $this->updateCount += $this->gamification->recountUsers($users);
 
-            if ($pre !== $user->votes) {
-                $this->updateCount++;
-                $user->save();
-            }
-
-            // Ranks may have changed while the points did not.
-            Rank::syncFor($user);
-
-            if ($user->wasChanged('votes')) {
-                $this->events->dispatch(new UserPointsUpdated($user));
-            }
-
-            $this->output->progressAdvance();
+            $this->output->progressAdvance($users->count());
         });
 
         $this->output->progressFinish();
