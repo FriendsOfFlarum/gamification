@@ -21,6 +21,7 @@ use Flarum\User\User;
 use FoF\Gamification\EnabledTags;
 use FoF\Gamification\Tests\EnhancedTestCase;
 use PHPUnit\Framework\Attributes\Test;
+use Psr\Http\Message\ResponseInterface;
 
 /**
  * Pins what casting a vote actually changes.
@@ -100,14 +101,19 @@ class VoteWritePathTest extends EnhancedTestCase
         ]);
     }
 
-    private function vote(int $actor, ?string $value, int $postId = 1): int
+    private function sendVote(int $actor, ?string $value, int $postId = 1): ResponseInterface
     {
         return $this->send(
             $this->request('PATCH', "/api/posts/$postId", [
                 'authenticatedAs' => $actor,
                 'json'            => ['data' => ['attributes' => ['vote' => $value]]],
             ])
-        )->getStatusCode();
+        );
+    }
+
+    private function vote(int $actor, ?string $value, int $postId = 1): int
+    {
+        return $this->sendVote($actor, $value, $postId)->getStatusCode();
     }
 
     private function discussionRow(): object
@@ -158,6 +164,18 @@ class VoteWritePathTest extends EnhancedTestCase
         $this->assertSame([self::VOTER => 1], $this->voteRows());
         $this->assertSame(1, $this->authorVotes());
         $this->assertSame(1, (int) $this->discussionRow()->votes);
+    }
+
+    #[Test]
+    public function the_response_carries_the_new_vote()
+    {
+        $this->boot();
+
+        foreach (['up' => [true, false, 1], 'down' => [false, true, -1], '' => [false, false, 0]] as $value => $expected) {
+            $attributes = json_decode((string) $this->sendVote(self::VOTER, $value ?: null)->getBody(), true)['data']['attributes'];
+
+            $this->assertSame($expected, [$attributes['hasUpvoted'], $attributes['hasDownvoted'], $attributes['votes']]);
+        }
     }
 
     #[Test]
