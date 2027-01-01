@@ -22,9 +22,13 @@ use FoF\Gamification\Events\PostWasVoted;
 use FoF\Gamification\Gamification;
 use FoF\Gamification\Vote;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Database\Eloquent\Collection;
 
 class PostResourceFields
 {
+    /** @var array<int, array<int, Post>> posts waiting for the actor's vote on them, by actor and object id */
+    protected array $pending = [];
+
     public function __construct(
         protected SettingsRepositoryInterface $settings,
         protected Gamification $gamification,
@@ -40,31 +44,13 @@ class PostResourceFields
                     return $context->getActor()->can('canSeeVotes', $post->discussion)
                         && $context->getActor()->can('canSeeVotes', $post);
                 })
-                ->get(function (Post $post, Context $context) {
-                    if ($context->getActor()->exists) {
-                        /** @phpstan-ignore-next-line */
-                        $vote = $post->actualvotes->firstWhere('user_id', $context->getActor()->id);
-
-                        return $vote && $vote->isUpvote();
-                    }
-
-                    return null;
-                }),
+                ->get(fn (Post $post, Context $context) => $this->withOwnVote($post, $context, fn (?Vote $vote) => $vote?->isUpvote() ?? false)),
             Schema\Boolean::make('hasDownvoted')
                 ->visible(function (Post $post, Context $context) {
                     return $context->getActor()->can('canSeeVotes', $post->discussion)
                         && $context->getActor()->can('canSeeVotes', $post);
                 })
-                ->get(function (Post $post, Context $context) {
-                    if ($context->getActor()->exists) {
-                        /** @phpstan-ignore-next-line */
-                        $vote = $post->actualvotes->firstWhere('user_id', $context->getActor()->id);
-
-                        return $vote && $vote->isDownvote();
-                    }
-
-                    return null;
-                }),
+                ->get(fn (Post $post, Context $context) => $this->withOwnVote($post, $context, fn (?Vote $vote) => $vote?->isDownvote() ?? false)),
             Schema\Boolean::make('canSeeVotes')
                 ->get(function (Post $post, Context $context) {
                     return $context->getActor()->can('canSeeVotes', $post->discussion)
@@ -116,6 +102,39 @@ class PostResourceFields
                 ->type('users')
                 ->visible($seesVoters),
         ];
+    }
+
+    /**
+     * Deferred for a post whose votes aren't loaded: the serializer resolves deferred values one level of
+     * includes at a time, so all the posts on a level share one query.
+     *
+     * @return mixed $then's result, or a Closure the serializer resolves to it; null for a guest
+     */
+    protected function withOwnVote(Post $post, Context $context, \Closure $then): mixed
+    {
+        $actor = $context->getActor();
+
+        if (!$actor->exists) {
+            return null;
+        }
+
+        /** @phpstan-ignore-next-line */
+        $resolve = fn () => $then($post->actualvotes->firstWhere('user_id', $actor->id));
+
+        if ($post->relationLoaded('actualvotes')) {
+            return $resolve();
+        }
+
+        $this->pending[$actor->id][spl_object_id($post)] = $post;
+
+        return function () use ($post, $actor, $resolve) {
+            if (!$post->relationLoaded('actualvotes')) {
+                (new Collection($this->pending[$actor->id]))->loadMissing(['actualvotes' => fn ($query) => $query->where('user_id', $actor->id)]);
+                unset($this->pending[$actor->id]);
+            }
+
+            return $resolve();
+        };
     }
 
     public function vote(Post $post, ?string $voteValue, User $actor): void
