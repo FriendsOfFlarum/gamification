@@ -18,9 +18,11 @@ use Flarum\Gdpr\Testing\InteractsWithGdpr;
 use Flarum\Mcp\Capability\CapabilityRegistry;
 use Flarum\Realtime\Push\RealtimeRegistry;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
+use Flarum\User\User;
 use FoF\Gamification\Data\Votes;
 use FoF\Gamification\EnabledTags;
 use FoF\Gamification\Events\PostWasVoted;
+use FoF\Gamification\PointGrants;
 use FoF\Gamification\Tests\EnhancedTestCase;
 use FoF\Gamification\Vote;
 use PHPUnit\Framework\Attributes\Test;
@@ -109,8 +111,18 @@ class IntegrationsTest extends EnhancedTestCase
         $this->assertSame(1, $exported[0]['post_id']);
         $this->assertSame('up', $exported[0]['vote']);
 
+        $voter = User::query()->findOrFail(self::VOTER);
+        $this->app()->getContainer()->make(PointGrants::class)->grant($voter, 'quests', 'quest:42', 10);
+
+        $files = array_merge(...$type->export());
+        $this->assertSame(
+            ['source' => 'quests', 'reason' => 'quest:42', 'points' => 10],
+            array_diff_key(json_decode($files['gamification/granted-points.json'], true)[0], ['granted_at' => null])
+        );
+
         $type->anonymize();
         $this->assertSame(1, $this->database()->table('post_votes')->count());
+        $this->assertSame(1, $this->database()->table('gamification_point_grants')->count());
 
         $this->assertContains('last_vote_time', $this->app()->getContainer()->make(DataProcessor::class)->getPiiKeysForSerialization());
 

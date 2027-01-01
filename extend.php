@@ -246,7 +246,7 @@ return [
         ])
         ->whenExtensionEnabled('flarum-mcp', fn () => [
             (new Mcp())
-                ->describe('ranks', 'Titles members earn by reaching a number of points. A member\'s points are the upvotes minus the downvotes on their posts.')
+                ->describe('ranks', 'Titles members earn by reaching a number of points. A member\'s points are the upvotes minus the downvotes on their posts, plus any points other extensions have granted them.')
                 ->describe('leaderboard-entries', 'The leaderboard, best first. Choose the ranking with filter[metric] and the window with filter[period]: day, week, month, year or all. The forum resource lists the metrics in `fof-gamification.leaderboardMetrics`.'),
         ]),
 ];

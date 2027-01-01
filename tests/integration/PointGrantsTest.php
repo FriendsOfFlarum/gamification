@@ -293,6 +293,28 @@ class PointGrantsTest extends ConsoleTestCase
     }
 
     #[Test]
+    public function recounting_several_members_reads_their_grants_together()
+    {
+        $this->boot();
+
+        $granted = [self::AUTHOR => 10, self::VOTER => 7, self::BYSTANDER => -4];
+
+        foreach ($granted as $id => $points) {
+            $this->grants()->grant($this->user($id), 'onramp', 'step:1', $points);
+        }
+
+        $this->database()->table('users')->update(['votes' => 0]);
+        $this->database()->flushQueryLog();
+        $this->database()->enableQueryLog();
+        $this->app()->getContainer()->make(Gamification::class)->recount(array_keys($granted), []);
+        $queries = array_filter($this->database()->getQueryLog(), fn (array $query) => str_contains($query['query'], 'gamification_point_grants'));
+        $this->database()->disableQueryLog();
+
+        $this->assertCount(1, $queries);
+        $this->assertSame([12, 7, -4], array_map($this->points(...), array_keys($granted)));
+    }
+
+    #[Test]
     public function a_resync_leaves_members_without_grants_as_they_were()
     {
         $this->boot();
@@ -465,13 +487,6 @@ class PointGrantsTest extends ConsoleTestCase
     public function deleting_a_member_deletes_their_grants()
     {
         $this->boot();
-
-        // flarum/testing switches SQLite's foreign keys off for its test
-        // transaction, so the cascade cannot be observed there. A real SQLite
-        // install has them on (`foreign_key_constraints` in config.php).
-        if ($this->database()->getDriverName() === 'sqlite') {
-            $this->markTestSkipped('flarum/testing disables foreign keys on SQLite.');
-        }
 
         $this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'step:1', 10);
         $this->grants()->grant($this->user(self::BYSTANDER), 'onramp', 'step:1', 7);

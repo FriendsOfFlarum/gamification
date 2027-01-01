@@ -13,11 +13,10 @@ namespace FoF\Gamification;
 
 use Carbon\Carbon;
 use Flarum\Database\AbstractModel;
-use Flarum\User\User;
 
 /**
  * Points given to a member by another extension. Write them through
- * {@see PointGrants}, which keeps the member's total and ranks in step.
+ * {@see PointGrants}, which keeps the member's points, ranks and groups in step.
  *
  * @property int         $id
  * @property int         $user_id
@@ -25,7 +24,6 @@ use Flarum\User\User;
  * @property string      $reason
  * @property int         $points
  * @property Carbon|null $created_at
- * @property User        $user
  */
 class PointGrant extends AbstractModel
 {
@@ -40,9 +38,4 @@ class PointGrant extends AbstractModel
     ];
 
     public $timestamps = true;
-
-    public function user(): \Illuminate\Database\Eloquent\Relations\BelongsTo
-    {
-        return $this->belongsTo(User::class);
-    }
 }

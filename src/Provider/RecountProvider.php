@@ -15,6 +15,7 @@ use Flarum\Discussion\Discussion;
 use Flarum\Foundation\AbstractServiceProvider;
 use Flarum\User\User;
 use FoF\Gamification\Jobs\RecountPoints;
+use FoF\Gamification\PointGrant;
 use FoF\Gamification\Vote;
 use Illuminate\Contracts\Queue\Queue;
 
@@ -34,8 +35,9 @@ class RecountProvider extends AbstractServiceProvider
         });
 
         User::deleted(function (User $user) use ($recounts) {
-            // SQLite doesn't always enforce the votes' foreign key, and the ranks have none.
+            // SQLite doesn't always enforce foreign keys, and the ranks have none.
             Vote::query()->where('user_id', $user->id)->delete();
+            PointGrant::query()->where('user_id', $user->id)->delete();
             $user->getConnection()->table('rank_users')->where('user_id', $user->id)->delete();
 
             $this->queue($recounts[$user] ?? null);

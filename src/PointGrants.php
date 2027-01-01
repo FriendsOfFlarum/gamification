@@ -12,6 +12,7 @@
 namespace FoF\Gamification;
 
 use Flarum\User\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use InvalidArgumentException;
 
@@ -72,13 +73,10 @@ class PointGrants
         $grant->points = $points;
 
         try {
-            // A nested transaction, so that inside a caller's transaction a
-            // refused insert rolls back to a savepoint instead of leaving
-            // PostgreSQL's whole transaction aborted.
+            // A savepoint: inside a caller's transaction, a refused insert would abort all of it on PostgreSQL.
             $grant->getConnection()->transaction(fn () => $grant->save());
         } catch (UniqueConstraintViolationException) {
-            // A concurrent request made the same grant between the check
-            // above and this insert; the unique index kept it to one.
+            // A concurrent request made the same grant since the check above.
             return false;
         }
 
@@ -118,9 +116,9 @@ class PointGrants
     }
 
     /**
-     * @return \Illuminate\Database\Eloquent\Builder<PointGrant>
+     * @return Builder<PointGrant>
      */
-    protected function find(User $user, string $source, string $reason): \Illuminate\Database\Eloquent\Builder
+    protected function find(User $user, string $source, string $reason): Builder
     {
         return PointGrant::query()
             ->where('user_id', $user->id)
