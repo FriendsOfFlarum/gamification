@@ -12,18 +12,14 @@
 namespace FoF\Gamification;
 
 use Flarum\Post\Post;
-use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\User;
+use FoF\Gamification\Events\UserPointsUpdated;
+use Illuminate\Contracts\Events\Dispatcher;
 
 class Gamification
 {
-    /**
-     * Sets the maximum number of user exposed through the ranking api.
-     */
-    const MAXIMUM_USER_EXPOSED = 25;
-
     public function __construct(
-        protected SettingsRepositoryInterface $settings
+        protected Dispatcher $events
     ) {
     }
 
@@ -59,60 +55,34 @@ class Gamification
     }
 
     /**
-     * @return mixed
+     * Recount a member's points from the votes on their posts, and bring their
+     * ranks and automatically assigned groups in step.
      */
-    public function orderByPoints(int $limit, int $offset)
+    public function refreshPoints(User $user): void
     {
-        $blockedUsers = explode(', ', $this->settings->get('fof-gamification.blockedUsers'));
+        Vote::updateUserVotes($user)->save();
+        Rank::syncFor($user);
 
-        if ($limit > self::MAXIMUM_USER_EXPOSED) {
-            $limit = self::MAXIMUM_USER_EXPOSED;
-        }
-
-        if ($offset >= self::MAXIMUM_USER_EXPOSED) {
-            return [];
-        }
-
-        if (($limit + $offset) > self::MAXIMUM_USER_EXPOSED) {
-            $limit = $limit + $offset - self::MAXIMUM_USER_EXPOSED;
-        }
-
-        $query = User::query()
-            ->whereNotIn('username', $blockedUsers)
-            ->orderBy('votes', 'desc')
-            ->offset($offset)
-            ->take($limit)
-            ->get();
-
-        return $query;
+        $this->events->dispatch(new UserPointsUpdated($user));
     }
 
-    /**
-     * @param int $postId
-     * @param int $userId
-     */
     public function convertLike(int $postId, int $userId): void
     {
         $user = User::find($userId);
         $post = Post::find($postId);
 
-        if ($post && $post->user && $user) {
-            Vote::updateUserVotes($post->user)->save();
+        if (!$post || !$post->user || !$user) {
+            return;
+        }
 
-            if ($post->number === 1) {
-                Vote::updateDiscussionVotes($post->discussion);
-            }
+        $vote = Vote::build($post, $user);
+        $vote->value = 1;
+        $vote->save();
 
-            $vote = Vote::build($post, $user);
-            $vote->value = 1;
-            $vote->save();
+        $this->refreshPoints($post->user);
 
-            $ranks = json_decode($this->settings->get('fof-gamification.ranks'), true);
-
-            if (isset($ranks[$post->user->votes])) {
-                $post->user->rank = $ranks[$post->user->votes];
-                $post->user->save();
-            }
+        if ($post->id === $post->discussion->first_post_id) {
+            Vote::updateDiscussionVotes($post->discussion)->save();
         }
     }
 }

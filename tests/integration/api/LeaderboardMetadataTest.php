@@ -73,7 +73,7 @@ class LeaderboardMetadataTest extends EnhancedTestCase
 
         $votes = current(array_filter($metrics, fn ($m) => $m['key'] === 'votes'));
 
-        $this->assertSame('fof-gamification.forum.leaderboard.metric.votes', $votes['label']);
+        $this->assertSame('fof-gamification.lib.leaderboard.metric.votes', $votes['label']);
         $this->assertTrue($votes['supportsPeriods']);
     }
 

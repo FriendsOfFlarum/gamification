@@ -39,7 +39,7 @@ class ConvertLikesToUpvotes implements ShouldQueue
 
         $settings->set('fof-gamification.convertedLikes', 'converting');
 
-        Likes::orderBy('post_id')->chunk(self::CHUNK_SIZE, function (Collection $likes) use ($gamification, &$counter) {
+        Likes::query()->orderBy('post_id')->orderBy('user_id')->chunk(self::CHUNK_SIZE, function (Collection $likes) use ($gamification, &$counter) {
             foreach ($likes as $like) {
                 /** @phpstan-ignore-next-line */
                 $gamification->convertLike($like->post_id, $like->user_id);
@@ -55,5 +55,13 @@ class ConvertLikesToUpvotes implements ShouldQueue
         });
 
         $settings->set('fof-gamification.convertedLikes', $counter);
+    }
+
+    /**
+     * Leaves the conversion available to start again, rather than stuck on "converting".
+     */
+    public function failed(): void
+    {
+        resolve(SettingsRepositoryInterface::class)->delete('fof-gamification.convertedLikes');
     }
 }

@@ -21,8 +21,9 @@ use Flarum\User\User;
  * @property int  $user_id
  * @property int  $post_id
  * @property int  $value
- * @property Post $post
- * @property User $user
+ * @property \Carbon\Carbon|null $created_at
+ * @property Post|null $post
+ * @property User|null $user
  */
 class Vote extends AbstractModel
 {

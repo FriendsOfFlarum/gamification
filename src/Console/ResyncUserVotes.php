@@ -13,9 +13,10 @@ namespace FoF\Gamification\Console;
 
 use Flarum\User\User;
 use FoF\Gamification\Events\UserPointsUpdated;
+use FoF\Gamification\Rank;
 use FoF\Gamification\Vote;
 use Illuminate\Console\Command;
-use Illuminate\Events\Dispatcher;
+use Illuminate\Contracts\Events\Dispatcher;
 
 class ResyncUserVotes extends Command
 {
@@ -43,6 +44,7 @@ class ResyncUserVotes extends Command
                 $this->updateCount++;
                 $user->save();
 
+                Rank::syncFor($user);
                 $this->events->dispatch(new UserPointsUpdated($user));
             }
 

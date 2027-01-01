@@ -23,9 +23,7 @@ use FoF\Gamification\Events\UserPointsUpdated;
 use FoF\Gamification\Gamification;
 use FoF\Gamification\Rank;
 use FoF\Gamification\Vote;
-use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
-use Pusher\Pusher;
 
 class PostResourceFields
 {
@@ -33,7 +31,6 @@ class PostResourceFields
         protected SettingsRepositoryInterface $settings,
         protected Gamification $gamification,
         protected Dispatcher $events,
-        protected Container $container,
     ) {
     }
 
@@ -93,6 +90,7 @@ class PostResourceFields
 
             Schema\Str::make('vote')
                 ->hidden()
+                ->description('Set to "up" or "down" to vote on the post as yourself, or null to take your vote back.')
                 ->writable(function (Post $post, Context $context) {
                     return $context->updating()
                         && $context->getActor()->can('vote', $post);
@@ -134,14 +132,10 @@ class PostResourceFields
 
         $vote->save();
 
-        $this->pushNewVote($vote);
-
         $this->updatePoints($post->user, $post);
 
         if ($voteUser = $vote->post->user) {
-            $ranks = Rank::where('points', '<=', $voteUser->votes)->pluck('id');
-
-            $voteUser->ranks()->sync($ranks);
+            Rank::syncFor($voteUser);
         }
 
         $actor->last_vote_time = Carbon::now();
@@ -167,17 +161,6 @@ class PostResourceFields
             $this->gamification->calculateTrending(
                 Vote::updateDiscussionVotes($discussion)
             );
-        }
-    }
-
-    public function pushNewVote(Vote $vote): void
-    {
-        if ($this->container->bound(Pusher::class)) {
-            $this->container->make(Pusher::class)->trigger('public', 'newVote', [
-                'post_id' => $vote->post->id,
-                'user_id' => $vote->user->id,
-                'votes'   => $vote->post->votes()->sum('value'),
-            ]);
         }
     }
 

@@ -14,37 +14,34 @@ namespace FoF\Gamification\Listeners;
 use Flarum\Post\Event\Posted;
 use Flarum\Settings\SettingsRepositoryInterface;
 use FoF\Gamification\Gamification;
-use FoF\Gamification\Rank;
+use FoF\Gamification\TagGate;
 use FoF\Gamification\Vote;
 
+/**
+ * Upvotes a new post on its author's behalf. AddDiscussionVotes brings a new
+ * discussion's own tally in step once its first post is known.
+ */
 class AddVoteHandler
 {
     public function __construct(
         protected SettingsRepositoryInterface $settings,
-        protected Gamification $gamification
+        protected Gamification $gamification,
+        protected TagGate $tags
     ) {
     }
 
     public function handle(Posted $event): void
     {
-        if ((bool) $this->settings->get('fof-gamification.autoUpvotePosts') && $event->post->exists()) {
-            $actor = $event->actor;
+        if (!$this->settings->get('fof-gamification.autoUpvotePosts') || !$event->actor?->exists || !$this->tags->allowsPost($event->post)) {
+            return;
+        }
 
-            Vote::updateUserVotes($actor)->save();
+        $vote = Vote::build($event->post, $event->actor);
+        $vote->value = 1;
+        $vote->save();
 
-            Vote::updateDiscussionVotes($event->post->discussion);
-            $this->gamification->calculateTrending($event->post->discussion);
-
-            $vote = Vote::build($event->post, $actor);
-            $vote->value = 1;
-            $vote->save();
-
-            $ranks = Rank::query()->where('points', '<=', $actor->votes)->get();
-
-            if (count($ranks) > 0) {
-                $actor->ranks()->detach();
-                $actor->ranks()->attach($ranks);
-            }
+        if ($event->post->user) {
+            $this->gamification->refreshPoints($event->post->user);
         }
     }
 }

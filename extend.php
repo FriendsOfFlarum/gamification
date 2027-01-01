@@ -15,14 +15,18 @@ use Flarum\Api\Context;
 use Flarum\Api\Endpoint;
 use Flarum\Api\Resource;
 use Flarum\Api\Sort\SortColumn;
+use Flarum\Audit\Extend\Audit;
 use Flarum\Discussion\Discussion;
 use Flarum\Discussion\Event\Started;
 use Flarum\Discussion\Search\DiscussionSearcher;
 use Flarum\Extend;
+use Flarum\Gdpr\Extend\UserData;
+use Flarum\Mcp\Extend\Mcp;
 use Flarum\Post\Event\Deleted;
 use Flarum\Post\Event\Posted;
 use Flarum\Post\Filter\PostSearcher;
 use Flarum\Post\Post;
+use Flarum\Realtime\Extend\Realtime;
 use Flarum\User\Search\UserSearcher;
 use Flarum\User\User;
 use FoF\Gamification\Api\Controllers;
@@ -34,6 +38,7 @@ return [
         ->js(__DIR__.'/js/dist/admin.js'),
     (new Extend\Frontend('forum'))
         ->js(__DIR__.'/js/dist/forum.js')
+        ->jsDirectory(__DIR__.'/js/dist/forum')
         ->css(__DIR__.'/resources/less/forum/extension.less')
         ->route('/rankings', 'rankings'),
 
@@ -63,7 +68,8 @@ return [
 
     (new Extend\Routes('api'))
         ->post('/fof/gamification/convert', 'fof.gamification.convert', Controllers\ConvertLikesController::class)
-        ->post('/fof/gamification/topimage{id}', 'fof.topImage.add', Controllers\UploadTopImageController::class),
+        ->post('/fof/gamification/topimage{id:[1-3]}', 'fof.topImage.add', Controllers\UploadTopImageController::class)
+        ->delete('/fof/gamification/topimage{id:[1-3]}', 'fof.topImage.delete', Controllers\DeleteTopImageController::class),
 
     (new Extend\Policy())
         ->modelPolicy(Post::class, Access\PostPolicy::class),
@@ -84,6 +90,9 @@ return [
         ->default('fof-gamification.showVotesOnDiscussionPage', true)
         ->default('fof-gamification.useAlternateLayout', false)
         ->default('fof-gamification.upVotesOnly', false)
+        ->default('fof-gamification.autoUpvotePosts', false)
+        ->default('fof-gamification.rateLimit', false)
+        ->default('fof-gamification.autoAssignedGroups', '[]')
         ->default('fof-gamification.altPostVotingUi', false)
         ->default('fof-gamification.blockedUsers', '')
         ->default(LeaderboardEligibility::EXCLUDED_USERS, '[]')
@@ -92,6 +101,9 @@ return [
         ->default(Leaderboard\MetricRegistry::DEFAULT_METRIC, Leaderboard\Metric\PostsWritten::KEY)
         ->default(Leaderboard\Period::DEFAULT_PERIOD, Leaderboard\Period::Year->value)
         ->default('fof-gamification.rankAmt', 2)
+        ->default('fof-gamification.topimage1_path', '')
+        ->default('fof-gamification.topimage2_path', '')
+        ->default('fof-gamification.topimage3_path', '')
         ->default('fof-gamification.firstPostOnly', true)
         ->default('fof-gamification.allowSelfVotes', true)
         ->default(EnabledTags::SETTING, '')
@@ -201,4 +213,32 @@ return [
         ->addFilter(DiscussionSearcher::class, Search\TrendingFilter::class)
         ->addFilter(PostSearcher::class, Filter\VotedFilter::class)
         ->addFilter(UserSearcher::class, Filter\RankableFilter::class),
+
+    (new Extend\Conditional())
+        ->whenExtensionEnabled('flarum-pusher', fn () => [
+            (new Extend\Event())
+                ->listen(Events\PostWasVoted::class, Listeners\PushNewVote::class),
+        ])
+        ->whenExtensionEnabled('flarum-realtime', fn () => [
+            (new Realtime())
+                ->broadcastModelEvent(
+                    Events\PostWasVoted::class,
+                    fn (Events\PostWasVoted $event) => $event->vote->post,
+                    fn (Events\PostWasVoted $event) => $event->vote->user,
+                    'voteMutation'
+                ),
+        ])
+        ->whenExtensionEnabled('flarum-gdpr', fn () => [
+            (new UserData())
+                ->addType(Data\Votes::class),
+        ])
+        ->whenExtensionEnabled('flarum-audit', fn () => [
+            (new Audit())
+                ->using(new AuditIntegration()),
+        ])
+        ->whenExtensionEnabled('flarum-mcp', fn () => [
+            (new Mcp())
+                ->describe('ranks', 'Titles members earn by reaching a number of points. A member\'s points are the upvotes minus the downvotes on their posts.')
+                ->describe('leaderboard-entries', 'The leaderboard, best first. Choose the ranking with filter[metric] and the window with filter[period]: day, week, month, year or all. The forum resource lists the metrics in `fof-gamification.leaderboardMetrics`.'),
+        ]),
 ];

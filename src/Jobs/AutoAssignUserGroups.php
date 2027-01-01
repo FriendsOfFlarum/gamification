@@ -27,6 +27,9 @@ class AutoAssignUserGroups implements ShouldQueue
 {
     use Queueable;
     use SerializesModels;
+
+    public bool $deleteWhenMissingModels = true;
+
     public int $statsAdded = 0;
     public int $statsRemoved = 0;
 
@@ -41,13 +44,7 @@ class AutoAssignUserGroups implements ShouldQueue
             return;
         }
 
-        $autoAssignGroups = $settings->get('fof-gamification.autoAssignGroups');
-
-        if (empty($autoAssignGroups)) {
-            return;
-        }
-
-        $entries = json_decode($autoAssignGroups, true);
+        $entries = json_decode($settings->get('fof-gamification.autoAssignedGroups') ?: '[]', true);
 
         // If there are no entries, or if the subject user is an admin, we can skip this job
         if (empty($entries)) {
@@ -88,6 +85,11 @@ class AutoAssignUserGroups implements ShouldQueue
             }
         }
 
+        if ($groupsToAdd) {
+            // A rule outlives its group when the group is deleted.
+            $groupsToAdd = Group::query()->whereKey($groupsToAdd)->pluck('id')->all();
+        }
+
         $this->statsAdded = count($groupsToAdd);
         $this->statsRemoved = count($groupsToRemove);
 
@@ -95,7 +97,7 @@ class AutoAssignUserGroups implements ShouldQueue
             $oldGroups = $this->user->groups->all();
 
             if ($this->statsAdded > 0) {
-                $this->user->groups()->attach($groupsToAdd);
+                $this->user->groups()->syncWithoutDetaching($groupsToAdd);
             }
 
             if ($this->statsRemoved > 0) {

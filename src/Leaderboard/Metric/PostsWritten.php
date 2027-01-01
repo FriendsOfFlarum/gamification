@@ -38,7 +38,7 @@ class PostsWritten implements MetricInterface
 
     public function label(): string
     {
-        return 'fof-gamification.forum.leaderboard.metric.posts';
+        return 'fof-gamification.lib.leaderboard.metric.posts';
     }
 
     public function supportsPeriods(): bool

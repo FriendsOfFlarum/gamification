@@ -11,18 +11,24 @@
 
 namespace FoF\Gamification\Filter;
 
+use Flarum\Discussion\Discussion;
 use Flarum\Search\Database\DatabaseSearchState;
 use Flarum\Search\Filter\FilterInterface;
 use Flarum\Search\SearchState;
+use Flarum\Search\ValidateFilterTrait;
 use Flarum\Settings\SettingsRepositoryInterface;
+use FoF\Gamification\TagGate;
 
 /**
  * @implements FilterInterface<DatabaseSearchState>
  */
 class VotedFilter implements FilterInterface
 {
+    use ValidateFilterTrait;
+
     public function __construct(
-        public SettingsRepositoryInterface $settings
+        protected SettingsRepositoryInterface $settings,
+        protected TagGate $tags
     ) {
     }
 
@@ -33,20 +39,28 @@ class VotedFilter implements FilterInterface
 
     public function filter(SearchState $state, array|string $value, bool $negate): void
     {
-        $votedId = trim($value, '"');
+        $votedId = (int) $this->asString($value);
+        $actor = $state->getActor();
+        $query = $state->getQuery();
 
-        $state
-            ->getQuery()
-            ->whereIn('id', function ($query) use ($votedId, $negate, $state) {
+        $query
+            ->whereIn('posts.id', function ($query) use ($votedId, $negate) {
                 $query->select('post_id')
                     ->from('post_votes')
+                    // A vote that was taken back keeps its row.
+                    ->where('value', '!=', 0)
                     ->where('user_id', $negate ? '!=' : '=', $votedId);
-                if (!$state->getActor()->hasPermission('canSeeVoters')) {
-                    $query->where('user_id', '=', $state->getActor()->id);
-                }
             })
             ->when((bool) $this->settings->get('fof-gamification.firstPostOnly'), function ($query) {
-                $query->where('number', '1');
+                $query->where('posts.number', 1);
             });
+
+        // Matching a post says who voted on it, so other people's votes only
+        // count where the actor may see voters. Anyone can find their own.
+        if ($negate || $actor->isGuest() || $votedId !== $actor->id) {
+            $query->whereIn('posts.discussion_id', Discussion::query()->whereVisibleTo($actor, 'canSeeVoters')->select('discussions.id'));
+
+            $this->tags->constrainToEnabled($query, false);
+        }
     }
 }

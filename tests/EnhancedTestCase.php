@@ -47,7 +47,7 @@ class EnhancedTestCase extends BaseTestCase
                 $fileData['type'] ?? 'application/octet-stream'
             );
 
-            $uploadedFiles['files'][] = $uploadedFile;
+            $uploadedFiles[$fileData['name'] ?? 'files'] = $uploadedFile;
         }
 
         $request = new ServerRequest([], $uploadedFiles, $path, $method);

@@ -11,16 +11,19 @@
 
 namespace FoF\Gamification\Listeners;
 
-use Flarum\Discussion\Discussion;
 use Flarum\Discussion\Event\Started;
+use FoF\Gamification\Gamification;
 use FoF\Gamification\Vote;
 
 class AddDiscussionVotes
 {
+    public function __construct(
+        protected Gamification $gamification
+    ) {
+    }
+
     public function handle(Started $event): void
     {
-        /** @var Discussion $discussion */
-        $discussion = Vote::updateDiscussionVotes($event->discussion);
-        $discussion->save();
+        $this->gamification->calculateTrending(Vote::updateDiscussionVotes($event->discussion));
     }
 }

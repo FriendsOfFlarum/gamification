@@ -40,7 +40,7 @@ class UpvotesReceived implements MetricInterface
 
     public function label(): string
     {
-        return 'fof-gamification.forum.leaderboard.metric.upvotes';
+        return 'fof-gamification.lib.leaderboard.metric.upvotes';
     }
 
     public function supportsPeriods(): bool

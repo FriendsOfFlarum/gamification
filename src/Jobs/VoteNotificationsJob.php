@@ -24,6 +24,11 @@ class VoteNotificationsJob implements ShouldQueue
     use Queueable;
     use SerializesModels;
 
+    /**
+     * The vote goes with its post or its voter, either of which may be deleted before a worker gets here.
+     */
+    public bool $deleteWhenMissingModels = true;
+
     public function __construct(
         protected Vote $vote
     ) {
@@ -32,10 +37,16 @@ class VoteNotificationsJob implements ShouldQueue
     public function handle(NotificationSyncer $notifications): void
     {
         $post = $this->vote->post;
+        $voter = $this->vote->user;
+
+        if (!$post || !$voter) {
+            return;
+        }
+
         $user = $post->user;
 
         $notif = Notification::query()->where([
-            'from_user_id'  => $this->vote->user->id,
+            'from_user_id'  => $voter->id,
             'type'          => 'vote',
             'subject_id'    => $post->id,
         ])->first();
@@ -48,7 +59,7 @@ class VoteNotificationsJob implements ShouldQueue
                 $notif->data = $this->vote->value;
                 $notif->save();
             }
-        } elseif ($user && $user->id !== $this->vote->user->id && $this->vote->value !== 0) {
+        } elseif ($user && $user->id !== $voter->id && $this->vote->value !== 0) {
             if ($user->can('canSeeVoters', $post->discussion)) {
                 if ($this->vote->value === 1 && $user->can('upvote_notifications', $post->discussion) || $this->vote->value === -1 && $user->can('downvote_notifications', $post->discussion)) {
                     $notifications->sync(
