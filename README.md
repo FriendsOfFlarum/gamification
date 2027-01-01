@@ -8,7 +8,7 @@ A [Flarum](https://flarum.org) extension. Members vote on posts, earn points and
 - **Sorting:** sort discussions by votes, or by trending, which weighs the votes on the first post against its age.
 - **Points and ranks:** a member's points are the upvotes minus the downvotes on their posts. Ranks are titles they earn by reaching a number of points, shown next to their name.
 - **Automatic groups:** members join and leave groups as their points change.
-- **Leaderboard:** the best members by posts written, discussions started, or votes received, for a day, a week, a month, a year or all time.
+- **Leaderboard:** the best members by posts written, discussions started, or votes received, for a day, a week, a month, a year or all time. Scores can be up to five minutes old.
 
 Version 2 requires Flarum 2.1.1 or later.
 

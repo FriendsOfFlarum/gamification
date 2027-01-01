@@ -105,6 +105,21 @@ class LeaderboardEligibility
     }
 
     /**
+     * The rules in force: a ranking made under others is out of date.
+     *
+     * @return array<int, mixed>
+     */
+    public function rules(): array
+    {
+        return [
+            $this->idsFromSetting(self::EXCLUDED_USERS),
+            $this->idsFromSetting(self::EXCLUDED_GROUPS),
+            $this->suspendIsEnabled() && $this->settings->get(self::EXCLUDE_SUSPENDED),
+            $this->gdprIsEnabled(),
+        ];
+    }
+
+    /**
      * @param Builder<\Flarum\User\User>|QueryBuilder $query
      */
     private function excludeChosenUsers(Builder|QueryBuilder $query): void

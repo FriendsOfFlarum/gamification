@@ -22,6 +22,8 @@ use Flarum\User\Exception\PermissionDeniedException;
 use Flarum\User\User;
 use FoF\Gamification\Leaderboard\MetricRegistry;
 use FoF\Gamification\Leaderboard\Period;
+use FoF\Gamification\LeaderboardEligibility;
+use Illuminate\Support\Collection;
 use Tobyz\JsonApiServer\Context as OriginalContext;
 use Tobyz\JsonApiServer\Pagination\OffsetPagination;
 use Tobyz\JsonApiServer\Schema\CustomFilter;
@@ -40,7 +42,8 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
 {
     public function __construct(
         protected MetricRegistry $metrics,
-        protected SettingsRepositoryInterface $settings
+        protected SettingsRepositoryInterface $settings,
+        protected LeaderboardEligibility $eligibility
     ) {
     }
 
@@ -102,7 +105,7 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
 
         return $this->metrics->standingFor(
             $metric,
-            Period::fromRequest($filter['period'] ?? null, Period::configured($this->settings))->since(),
+            Period::fromRequest($filter['period'] ?? null, Period::configured($this->settings)),
             $context->getActor()->id
         );
     }
@@ -128,16 +131,7 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
             return [];
         }
 
-        // Resolve the named people in one query so the client has names and
-        // avatars without a second round trip.
-        $users = User::query()
-            ->whereVisibleTo($context->getActor())
-            // Serializing a user reads its groups, which would otherwise be
-            // fetched one user at a time.
-            ->with('groups')
-            ->whereIn('id', array_column($highlights, 'userId'))
-            ->get()
-            ->keyBy('id');
+        $users = $this->users(array_column($highlights, 'userId'), $context);
 
         $resolved = [];
 
@@ -200,8 +194,7 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
     }
 
     /**
-     * Resolve the metric and period currently named on the request, and put
-     * the matching ranking query on the descriptor.
+     * Put the metric and period named on the request on the descriptor.
      */
     private function rebuild(object $query, OriginalContext $context): void
     {
@@ -212,18 +205,8 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
         // whose extension has since been disabled.
         $metric = $this->metrics->get((string) ($filter['metric'] ?? '')) ?? $this->metrics->default();
 
-        if ($metric === null) {
-            $query->query = null;
-
-            return;
-        }
-
-        $period = Period::fromRequest($filter['period'] ?? null, Period::configured($this->settings));
-
-        $query->query = $this->metrics->rankingQuery($metric, $period->since());
         $query->metric = $metric;
-        $query->period = $period;
-        $query->since = $period->since();
+        $query->period = Period::fromRequest($filter['period'] ?? null, Period::configured($this->settings));
     }
 
     public function sorts(): array
@@ -251,7 +234,7 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
 
         // Starts as the default ranking; the metric and period filters swap in
         // another if the request named one.
-        $descriptor = (object) ['query' => null, 'metric' => null, 'period' => Period::configured($this->settings)];
+        $descriptor = (object) ['metric' => null, 'period' => Period::configured($this->settings)];
 
         $this->rebuild($descriptor, $context);
 
@@ -270,35 +253,24 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
 
     public function results(object $query, OriginalContext $context): iterable
     {
-        if ($query->query === null) {
+        if ($query->metric === null) {
             return [];
         }
 
         $offset = $query->offset ?? 0;
         $limit = $query->limit;
 
-        $rows = (clone $query->query)
-            ->when($limit !== null, fn ($q) => $q->limit($limit))
-            ->offset($offset)
-            ->get();
+        $scores = array_slice($this->metrics->ranking($query->metric, $query->period), $offset, $limit, true);
 
-        // Two queries for the page, not two per row: the movement map covers
-        // everybody, and is only computed when the period has a previous
-        // window to compare against.
         $movement = $this->metrics->movementFor($query->metric, $query->period);
-
-        // One query for the whole page rather than one per row.
-        $users = User::query()
-            ->whereVisibleTo($context->getActor())
-            ->with('groups')
-            ->whereIn('id', $rows->pluck('user_id')->all())
-            ->get()
-            ->keyBy('id');
+        $users = $this->users(array_keys($scores), $context);
 
         $entries = [];
+        $position = $offset;
 
-        foreach ($rows as $index => $row) {
-            $user = $users->get($row->user_id);
+        foreach ($scores as $userId => $score) {
+            $position++;
+            $user = $users->get($userId);
 
             if ($user === null) {
                 continue;
@@ -309,11 +281,9 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
                 // to; see getId().
                 'metric'   => $query->metric->key(),
                 'period'   => $query->period->value,
-                // Counted from the offset, so the second page carries on from
-                // where the first stopped rather than restarting at one.
-                'position' => $offset + $index + 1,
-                'score'    => (int) $row->score,
-                'movement' => $movement[(int) $row->user_id] ?? null,
+                'position' => $position,
+                'score'    => $score,
+                'movement' => $movement[$userId] ?? null,
                 'user'     => $user,
             ];
         }
@@ -323,13 +293,25 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
 
     public function count(object $query, OriginalContext $context): ?int
     {
-        if ($query->query === null) {
-            return 0;
-        }
+        return $query->metric === null ? 0 : count($this->metrics->ranking($query->metric, $query->period));
+    }
 
-        // Counted from the ranking this request already computed. Asking the
-        // database again means a second aggregate over every post in the
-        // period purely to size the pager.
-        return $this->metrics->ranking($query->metric, $query->since)->count();
+    /**
+     * Checks again who may be ranked: somebody suspended or anonymised since the ranking was cached leaves at once.
+     *
+     * @param int[] $ids
+     *
+     * @return Collection<int, User>
+     */
+    private function users(array $ids, OriginalContext $context): Collection
+    {
+        return User::query()
+            ->whereVisibleTo($context->getActor())
+            ->tap($this->eligibility->constrain(...))
+            // Serializing a user reads its groups.
+            ->with('groups')
+            ->whereIn('users.id', $ids)
+            ->get()
+            ->keyBy('id');
     }
 }

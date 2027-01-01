@@ -18,6 +18,7 @@ use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use Flarum\User\User;
 use FoF\Gamification\Leaderboard\Metric\VotesReceived;
 use FoF\Gamification\Leaderboard\MetricRegistry;
+use FoF\Gamification\Leaderboard\Period;
 use FoF\Gamification\LeaderboardEligibility;
 use FoF\Gamification\Tests\EnhancedTestCase;
 use PHPUnit\Framework\Attributes\Test;
@@ -104,7 +105,7 @@ class LeaderboardStandingTest extends EnhancedTestCase
         $registry = $this->app()->getContainer()->make(MetricRegistry::class);
         $metric = $this->app()->getContainer()->make(VotesReceived::class);
 
-        return $registry->standingFor($metric, null, $userId);
+        return $registry->standingFor($metric, Period::AllTime, $userId);
     }
 
     #[Test]

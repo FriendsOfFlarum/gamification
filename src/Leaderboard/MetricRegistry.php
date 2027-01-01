@@ -13,9 +13,9 @@ namespace FoF\Gamification\Leaderboard;
 
 use Flarum\Settings\SettingsRepositoryInterface;
 use FoF\Gamification\LeaderboardEligibility;
+use Illuminate\Contracts\Cache\Repository as Cache;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Collection;
 
 /**
  * The metrics available to the leaderboard, and the one place their queries
@@ -63,30 +63,27 @@ class MetricRegistry
     private const NEWCOMER_MIN_RETURNING = 0.5;
 
     /**
+     * How long a ranking is reused, in seconds. Computing one reads every post or vote of the period.
+     */
+    public const CACHE_TTL = 300;
+
+    /**
      * @var array<string, MetricInterface>
      */
     private array $metrics = [];
 
     /**
-     * Rankings already computed during this request, keyed by metric and
-     * window.
+     * Rankings already read during this request, by cache key.
      *
-     * One page asks for the same ranking several times over — the entries
-     * themselves, the movement column, the viewer's standing and the
-     * highlights — and each was scanning every post in the period again. The
-     * results cannot change mid-request, so they are computed once.
-     *
-     * Deliberately per instance, and the registry is bound per request: two
-     * page loads a second apart must not share an answer.
-     *
-     * @var array<string, \Illuminate\Support\Collection<int, object>>
+     * @var array<string, array<int, int>>
      */
     private array $rankings = [];
 
     public function __construct(
         protected LeaderboardEligibility $eligibility,
         protected ConnectionInterface $connection,
-        protected SettingsRepositoryInterface $settings
+        protected SettingsRepositoryInterface $settings,
+        protected Cache $cache
     ) {
     }
 
@@ -136,32 +133,63 @@ class MetricRegistry
     }
 
     /**
+     * Everyone ranked in a period, or in the one before it, best first.
+     *
+     * @return array<int, int> user id => score
+     */
+    public function ranking(MetricInterface $metric, Period $period, bool $previous = false): array
+    {
+        if (!$metric->supportsPeriods()) {
+            $period = Period::AllTime;
+        }
+
+        $window = $previous ? $period->previousWindow() : [$period->since(), null];
+
+        if ($window === null) {
+            return [];
+        }
+
+        $key = implode('.', [$metric->key(), $period->value, $previous ? 'previous' : 'current']);
+
+        return $this->rankings[$key] ??= $this->remember($key, $period, function () use ($metric, $window) {
+            $ranking = [];
+
+            foreach ($this->rankingQuery($metric, $window[0], $window[1])->cursor() as $row) {
+                $ranking[(int) $row->user_id] = (int) $row->score;
+            }
+
+            return $ranking;
+        });
+    }
+
+    /**
+     * What a result depends on is stored with it rather than in its key: the file cache
+     * never deletes the entries nobody asks for again, such as yesterday's.
+     */
+    private function remember(string $key, Period $period, callable $compute): array
+    {
+        $key = "fof-gamification.leaderboard.$key";
+        $dependsOn = [$period->since()?->toIso8601String(), $this->eligibility->rules()];
+        $cached = $this->cache->get($key);
+
+        if (is_array($cached) && $cached['dependsOn'] === $dependsOn) {
+            return $cached['result'];
+        }
+
+        $result = $compute();
+
+        $this->cache->put($key, compact('dependsOn', 'result'), self::CACHE_TTL);
+
+        return $result;
+    }
+
+    /**
      * Build the eligible, ordered ranking query for a metric.
      *
      * The metric supplies `user_id` and `score`; this wraps it so that only
      * users who may be ranked come back, and so that the ordering is applied
      * consistently rather than being each metric's problem.
      */
-    /**
-     * The ranking as rows, computed once per metric and window.
-     *
-     * Prefer this to running rankingQuery() directly wherever the whole
-     * ranking is wanted; the query builder is still exposed for the paginated
-     * slice, which is bounded work and differs per page.
-     *
-     * @return \Illuminate\Support\Collection<int, object>
-     */
-    public function ranking(MetricInterface $metric, ?\DateTimeInterface $since, ?\DateTimeInterface $until = null): Collection
-    {
-        $key = implode('|', [
-            $metric->key(),
-            $since?->format('c') ?? '',
-            $until?->format('c') ?? '',
-        ]);
-
-        return $this->rankings[$key] ??= $this->rankingQuery($metric, $since, $until)->get();
-    }
-
     public function rankingQuery(MetricInterface $metric, ?\DateTimeInterface $since, ?\DateTimeInterface $until = null): Builder
     {
         $inner = $metric->supportsPeriods()
@@ -195,14 +223,12 @@ class MetricRegistry
      */
     public function movementFor(MetricInterface $metric, Period $period): array
     {
-        $window = $metric->supportsPeriods() ? $period->previousWindow() : null;
-
-        if ($window === null) {
+        if (!$this->hasPrevious($metric, $period)) {
             return [];
         }
 
-        $before = $this->positions($this->ranking($metric, $window[0], $window[1]));
-        $now = $this->positions($this->ranking($metric, $period->since()));
+        $before = $this->positions($this->ranking($metric, $period, true));
+        $now = $this->positions($this->ranking($metric, $period));
 
         $movement = [];
 
@@ -231,23 +257,30 @@ class MetricRegistry
      *
      * Empty for all-time, which has no window before it to compare against.
      *
-     * @return array<string, array{userId: int, score?: int, places?: int}>
+     * @return array<string, array{userId: int, score?: int, places?: int, days?: int}>
      */
     public function highlightsFor(MetricInterface $metric, Period $period): array
     {
-        $window = $metric->supportsPeriods() ? $period->previousWindow() : null;
-
-        if ($window === null) {
+        if (!$this->hasPrevious($metric, $period)) {
             return [];
         }
 
-        $current = $this->ranking($metric, $period->since());
+        return $this->remember("{$metric->key()}.{$period->value}.highlights", $period, fn () => $this->computeHighlights($metric, $period));
+    }
 
-        if ($current->isEmpty()) {
+    /**
+     * @return array<string, array{userId: int, score?: int, places?: int, days?: int}>
+     */
+    private function computeHighlights(MetricInterface $metric, Period $period): array
+    {
+        $current = $this->ranking($metric, $period);
+
+        if ($current === []) {
             return [];
         }
 
-        $before = $this->positions($this->ranking($metric, $window[0], $window[1]));
+        $before = $this->positions($this->ranking($metric, $period, true));
+        $positions = $this->positions($current);
 
         $highlights = [];
 
@@ -264,18 +297,13 @@ class MetricRegistry
 
         // Climber: the biggest gain in places.
         $bestClimb = 0;
-        $place = 0;
-        $positions = [];
 
-        foreach ($current as $row) {
-            $userId = (int) $row->user_id;
-            $positions[$userId] = ++$place;
-
+        foreach ($positions as $userId => $position) {
             if (!isset($before[$userId])) {
                 continue;
             }
 
-            $climb = $before[$userId] - $positions[$userId];
+            $climb = $before[$userId] - $position;
 
             if ($climb > $bestClimb) {
                 $bestClimb = $climb;
@@ -324,26 +352,18 @@ class MetricRegistry
 
         // Newcomer: ranked now, absent before — but only where there was an
         // established board to be new to. See NEWCOMER_MIN_RETURNING.
-        $returning = 0;
+        $returning = count(array_intersect_key($current, $before));
 
-        foreach ($current as $row) {
-            if (isset($before[(int) $row->user_id])) {
-                $returning++;
-            }
-        }
-
-        if ($returning < $current->count() * self::NEWCOMER_MIN_RETURNING) {
+        if ($returning < count($current) * self::NEWCOMER_MIN_RETURNING) {
             return $highlights;
         }
 
-        foreach ($current as $row) {
-            $userId = (int) $row->user_id;
-
+        foreach ($current as $userId => $score) {
             if (isset($taken[$userId]) || isset($before[$userId]) || $positions[$userId] <= self::NEWCOMER_MAX_POSITION) {
                 continue;
             }
 
-            $highlights['newcomer'] = ['userId' => $userId, 'score' => (int) $row->score];
+            $highlights['newcomer'] = ['userId' => $userId, 'score' => $score];
 
             break;
         }
@@ -351,21 +371,19 @@ class MetricRegistry
         return $highlights;
     }
 
+    private function hasPrevious(MetricInterface $metric, Period $period): bool
+    {
+        return $metric->supportsPeriods() && $period->previousWindow() !== null;
+    }
+
     /**
-     * @param \Illuminate\Support\Collection<int, object> $ranking
+     * @param array<int, int> $ranking
      *
      * @return array<int, int> user id => 1-based position
      */
-    private function positions(Collection $ranking): array
+    private function positions(array $ranking): array
     {
-        $positions = [];
-        $place = 0;
-
-        foreach ($ranking as $row) {
-            $positions[(int) $row->user_id] = ++$place;
-        }
-
-        return $positions;
+        return array_map(fn (int $index) => $index + 1, array_flip(array_keys($ranking)));
     }
 
     /**
@@ -379,39 +397,24 @@ class MetricRegistry
      *                                                                 they are not ranked at all
      *                                                                 — no score, or not eligible
      */
-    public function standingFor(MetricInterface $metric, ?\DateTimeInterface $since, ?int $userId): ?array
+    public function standingFor(MetricInterface $metric, Period $period, ?int $userId): ?array
     {
-        if (!$userId) {
-            return null;
-        }
-
-        // Read from the ranking rather than querying around it. It is already
-        // ordered and already computed for this request, so the position, the
-        // score and the gap to the place above are all a walk of rows that
-        // have been fetched — where this used to be three more aggregates
-        // over every post in the period.
-        $ranking = $this->ranking($metric, $since);
-
         $place = 0;
         $previousScore = null;
 
-        foreach ($ranking as $row) {
+        foreach ($this->ranking($metric, $period) as $rankedId => $score) {
             $place++;
 
-            if ((int) $row->user_id !== $userId) {
-                $previousScore = (int) $row->score;
-
-                continue;
+            if ($rankedId === $userId) {
+                return [
+                    'position' => $place,
+                    'score'    => $score,
+                    // Null for the leader, who has nobody to catch.
+                    'toNext'   => $previousScore === null ? null : max(0, $previousScore - $score),
+                ];
             }
 
-            $score = (int) $row->score;
-
-            return [
-                'position' => $place,
-                'score'    => $score,
-                // Null for the leader, who has nobody to catch.
-                'toNext'   => $previousScore === null ? null : max(0, $previousScore - $score),
-            ];
+            $previousScore = $score;
         }
 
         return null;

@@ -18,6 +18,7 @@ use Flarum\Post\Post;
 use Flarum\Tags\Tag;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use Flarum\User\User;
+use FoF\Gamification\EnabledTags;
 use FoF\Gamification\Tests\EnhancedTestCase;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -52,6 +53,7 @@ class VoteWritePathTest extends EnhancedTestCase
             $this->setting($key, $value);
         }
 
+        $this->setting(EnabledTags::SETTING, '["1"]');
         $this->extension('flarum-tags', 'fof-gamification');
 
         $now = Carbon::now()->toDateTimeString();

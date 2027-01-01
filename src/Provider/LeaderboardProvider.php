@@ -39,7 +39,8 @@ class LeaderboardProvider extends AbstractServiceProvider
             $registry = new MetricRegistry(
                 $container->make(\FoF\Gamification\LeaderboardEligibility::class),
                 $container->make(\Illuminate\Database\ConnectionInterface::class),
-                $container->make(\Flarum\Settings\SettingsRepositoryInterface::class)
+                $container->make(\Flarum\Settings\SettingsRepositoryInterface::class),
+                $container->make(\Illuminate\Contracts\Cache\Repository::class)
             );
 
             foreach ($container->make('fof-gamification.leaderboard.metrics') as $metric) {

@@ -89,6 +89,7 @@ class MigrationsTest extends TestCase
         $this->migrateTo();
 
         $this->assertTrue($this->schema->hasColumns('post_votes', ['post_id', 'user_id', 'value', 'created_at']));
+        $this->assertTrue($this->schema->hasIndex('post_votes', ['created_at', 'post_id', 'value']));
         $this->assertTrue($this->schema->hasColumn('discussions', 'trending'));
         $this->assertSame(
             [

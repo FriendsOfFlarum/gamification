@@ -16,9 +16,6 @@ use Flarum\Discussion\Discussion;
 use Flarum\Post\Post;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use Flarum\User\User;
-use FoF\Gamification\Leaderboard\Metric\PostsWritten;
-use FoF\Gamification\Leaderboard\MetricRegistry;
-use FoF\Gamification\Leaderboard\Period;
 use FoF\Gamification\Tests\EnhancedTestCase;
 use Illuminate\Database\Events\QueryExecuted;
 use PHPUnit\Framework\Attributes\Test;
@@ -87,9 +84,6 @@ class LeaderboardQueryCountTest extends EnhancedTestCase
 
     /**
      * Run a request and count the ranking aggregates it performs.
-     *
-     * Only the scans over the whole window are counted: the page slice and the
-     * pagination count are bounded work, where these grow with the forum.
      */
     private function rankingScans(callable $work): int
     {
@@ -102,9 +96,7 @@ class LeaderboardQueryCountTest extends EnhancedTestCase
             function (QueryExecuted $query) use (&$scans) {
                 $sql = $query->sql;
 
-                // The aggregate subquery, however it is wrapped. Excludes the
-                // paginated slice and the row count, which do not scan.
-                if (str_contains($sql, 'as score') && !str_contains($sql, 'limit')) {
+                if (str_contains($sql, 'as score')) {
                     $scans++;
                 }
             }
@@ -133,30 +125,6 @@ class LeaderboardQueryCountTest extends EnhancedTestCase
             $this->assertEquals(200, $response->getStatusCode());
         });
 
-        $this->assertLessThanOrEqual(2, $scans, "a page load performed $scans ranking scans; two windows should need two");
-    }
-
-    /**
-     * The memo is per request, so a second request must not reuse the first
-     * one's results — they may be a different metric, period, or actor.
-     */
-    #[Test]
-    public function a_second_request_computes_its_own_rankings()
-    {
-        $this->boot();
-
-        $this->app();
-
-        $registry = $this->app()->getContainer()->make(MetricRegistry::class);
-        $metric = $this->app()->getContainer()->make(PostsWritten::class);
-
-        $first = $registry->rankingQuery($metric, Period::Year->since())->get();
-        $second = $registry->rankingQuery($metric, Period::Month->since())->get();
-
-        $this->assertNotEquals(
-            $first->pluck('score')->all(),
-            $second->pluck('score')->all(),
-            'a different period must not be served the previous answer'
-        );
+        $this->assertSame(2, $scans, "a page load performed $scans ranking scans; two windows should need two");
     }
 }
