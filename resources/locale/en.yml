@@ -225,5 +225,5 @@ flarum-gdpr:
     data:
       gamificationvotes:
         export_description: The up and down votes the user has cast, and when, the points they have been granted, and the ranks they have
-        anonymize_description: Votes and granted points are kept without the user's name, so other users keep their points
+        anonymize_description: Votes are kept without the user's name, so the users they were cast on keep their points. Points granted to the user are kept with the anonymized account
         delete_description: Deletes the votes the user has cast, the points they have been granted, and their ranks

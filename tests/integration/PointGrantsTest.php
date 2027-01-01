@@ -11,11 +11,8 @@
 
 namespace FoF\Gamification\Tests\integration;
 
-use Carbon\Carbon;
-use Flarum\Discussion\Discussion;
 use Flarum\Group\Group;
-use Flarum\Post\Post;
-use Flarum\Tags\Tag;
+use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\Testing\integration\ConsoleTestCase;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use Flarum\User\Guest;
@@ -25,29 +22,24 @@ use FoF\Gamification\Gamification;
 use FoF\Gamification\Jobs\AutoAssignUserGroups;
 use FoF\Gamification\PointGrants;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Contracts\Queue\Queue;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Queue\Events\JobProcessing;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
+use RuntimeException;
 
-/**
- * Points another extension grants a member, through {@see PointGrants}.
- *
- * A member's points are recounted from their posts' votes on every vote, on
- * auto-upvote and by `fof:gamification:resyncUsers`, so what matters most is
- * that a grant survives each of those recounts rather than being wiped by the
- * next one.
- */
 class PointGrantsTest extends ConsoleTestCase
 {
     use RetrievesAuthorizedUsers;
+    use GamifiedDiscussion;
 
-    private const AUTHOR = 2;
-    private const VOTER = 3;
     private const BYSTANDER = 4;
-    private const VOTER_GROUP = 101;
     private const REWARD_GROUP = 102;
 
     /**
+     * The author starts with two points, from the votes on their reply.
+     *
      * @param array<string, mixed> $settings
      */
     private function boot(array $settings = []): void
@@ -56,63 +48,21 @@ class PointGrantsTest extends ConsoleTestCase
             $this->setting($key, $value);
         }
 
-        $this->extension('flarum-tags', 'fof-gamification');
-
-        // Long enough ago that replying is not refused as flooding.
-        $earlier = Carbon::now()->subHour()->toDateTimeString();
-
+        $this->prepareGamifiedDiscussion();
         $this->prepareDatabase([
             User::class => [
-                // The author's stored total matches the two votes on post 2.
-                ['votes' => 2] + $this->normalUser(),
-                ['id' => 3, 'username' => 'voter', 'email' => 'voter@machine.local', 'is_email_confirmed' => 1],
-                ['id' => 4, 'username' => 'bystander', 'email' => 'bystander@machine.local', 'is_email_confirmed' => 1],
+                ['id' => self::BYSTANDER, 'username' => 'bystander', 'email' => 'bystander@machine.local', 'is_email_confirmed' => 1],
             ],
             Group::class => [
-                ['id' => self::VOTER_GROUP, 'name_singular' => 'Voter', 'name_plural' => 'Voters'],
                 ['id' => self::REWARD_GROUP, 'name_singular' => 'Rewarded', 'name_plural' => 'Rewarded'],
             ],
-            'group_user' => [
-                ['user_id' => 2, 'group_id' => self::VOTER_GROUP],
-                ['user_id' => 3, 'group_id' => self::VOTER_GROUP],
-                ['user_id' => 4, 'group_id' => self::VOTER_GROUP],
-            ],
-            'group_permission' => [
-                ['group_id' => self::VOTER_GROUP, 'permission' => 'discussion.votePosts'],
-                ['group_id' => self::VOTER_GROUP, 'permission' => 'discussion.canSeeVotes'],
-            ],
-            Tag::class => [
-                ['id' => 1, 'name' => 'Gamified', 'slug' => 'gamified', 'position' => 0, 'is_restricted' => 0],
-            ],
-            'discussion_tag' => [
-                ['discussion_id' => 1, 'tag_id' => 1],
-            ],
-            Discussion::class => [
-                ['id' => 1, 'title' => 'D', 'created_at' => $earlier, 'last_posted_at' => $earlier, 'user_id' => self::AUTHOR, 'first_post_id' => 1, 'last_post_id' => 2, 'last_post_number' => 2, 'comment_count' => 2, 'is_private' => 0],
-            ],
-            Post::class => [
-                ['id' => 1, 'discussion_id' => 1, 'number' => 1, 'created_at' => $earlier, 'user_id' => self::AUTHOR, 'type' => 'comment', 'content' => '<t><p>first</p></t>'],
-                ['id' => 2, 'discussion_id' => 1, 'number' => 2, 'created_at' => $earlier, 'user_id' => self::AUTHOR, 'type' => 'comment', 'content' => '<t><p>reply</p></t>'],
-            ],
             'post_votes' => [
-                ['id' => 1, 'post_id' => 2, 'user_id' => self::VOTER, 'value' => 1],
-                ['id' => 2, 'post_id' => 2, 'user_id' => self::BYSTANDER, 'value' => 1],
-            ],
-            'ranks' => [
-                ['id' => 1, 'points' => 5, 'name' => 'Regular', 'color' => '#ffffff'],
-                ['id' => 2, 'points' => 20, 'name' => 'Veteran', 'color' => '#000000'],
+                ['post_id' => 2, 'user_id' => self::VOTER, 'value' => 1],
+                ['post_id' => 2, 'user_id' => self::BYSTANDER, 'value' => 1],
             ],
         ]);
-    }
 
-    /**
-     * The vote write path reloads the same user several times within one
-     * request; that is pinned (and allowed) by VoteWritePathTest, and is not
-     * what these tests are about.
-     */
-    protected function allowedRepeatedQueries(): array
-    {
-        return ['users"."id" = ?', 'users`.`id` = ?'];
+        $this->database()->table('users')->where('id', self::AUTHOR)->update(['votes' => 2]);
     }
 
     private function grants(): PointGrants
@@ -125,21 +75,9 @@ class PointGrantsTest extends ConsoleTestCase
         return User::query()->findOrFail($id);
     }
 
-    private function points(int $id = self::AUTHOR): int
-    {
-        return (int) $this->database()->table('users')->where('id', $id)->value('votes');
-    }
-
     private function grantRows(int $id = self::AUTHOR): int
     {
         return $this->database()->table('gamification_point_grants')->where('user_id', $id)->count();
-    }
-
-    /** @return int[] */
-    private function rankIds(int $id = self::AUTHOR): array
-    {
-        return $this->database()->table('rank_users')->where('user_id', $id)
-            ->pluck('rank_id')->map(fn ($rankId) => (int) $rankId)->sort()->values()->all();
     }
 
     /** @var int[] the total carried by each UserPointsUpdated, in order */
@@ -148,10 +86,6 @@ class PointGrantsTest extends ConsoleTestCase
     /** @var string[] the class of each queued job that ran, in order */
     private array $jobsRun = [];
 
-    /**
-     * Record UserPointsUpdated events and queued jobs from here on. The queue
-     * is the sync driver, so a job pushed by a listener runs straight away.
-     */
     private function listen(): void
     {
         $events = $this->app()->getContainer()->make(Dispatcher::class);
@@ -171,7 +105,7 @@ class PointGrantsTest extends ConsoleTestCase
 
         $this->assertTrue($this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'step:1', 10));
 
-        $this->assertSame(12, $this->points(), 'two from votes, ten granted');
+        $this->assertSame(12, $this->points(self::AUTHOR), 'two from votes, ten granted');
         $this->assertSame(10, $this->grants()->total($this->user(self::AUTHOR)));
         $this->assertSame(1, $this->grantRows());
     }
@@ -191,7 +125,7 @@ class PointGrantsTest extends ConsoleTestCase
         $this->assertCount(1, $this->database()->getQueryLog(), 'a repeat costs one lookup and attempts no write');
         $this->database()->disableQueryLog();
 
-        $this->assertSame(12, $this->points());
+        $this->assertSame(12, $this->points(self::AUTHOR));
         $this->assertSame(1, $this->grantRows());
         $this->assertSame([12], $this->pointsUpdates, 'and changes nothing, so announces nothing');
     }
@@ -204,7 +138,7 @@ class PointGrantsTest extends ConsoleTestCase
         $this->assertTrue($this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'step:1', 10));
         $this->assertTrue($this->grants()->grant($this->user(self::AUTHOR), 'quests', 'step:1', 3));
 
-        $this->assertSame(15, $this->points());
+        $this->assertSame(15, $this->points(self::AUTHOR));
         $this->assertSame(13, $this->grants()->total($this->user(self::AUTHOR)));
     }
 
@@ -215,18 +149,16 @@ class PointGrantsTest extends ConsoleTestCase
 
         $this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'step:1', 10);
 
-        // Stands in for a concurrent request that inserted the same grant
-        // after this one checked for it: the check never sees the row, so only
-        // the unique index stops the duplicate.
+        // Stands in for a concurrent request: the check misses the grant, so only the unique index stops it.
         $racing = new class($this->app()->getContainer()->make(Gamification::class)) extends PointGrants {
-            protected function find(User $user, string $source, string $reason): \Illuminate\Database\Eloquent\Builder
+            protected function find(User $user, string $source, string $reason): Builder
             {
                 return parent::find($user, $source, $reason)->whereRaw('1 = 0');
             }
         };
 
         $this->assertFalse($racing->grant($this->user(self::AUTHOR), 'onramp', 'step:1', 10));
-        $this->assertSame(12, $this->points());
+        $this->assertSame(12, $this->points(self::AUTHOR));
         $this->assertSame(1, $this->grantRows());
     }
 
@@ -237,7 +169,7 @@ class PointGrantsTest extends ConsoleTestCase
 
         $this->assertTrue($this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'penalty:1', -5));
 
-        $this->assertSame(-3, $this->points());
+        $this->assertSame(-3, $this->points(self::AUTHOR));
         $this->assertSame(-5, $this->grants()->total($this->user(self::AUTHOR)));
     }
 
@@ -248,13 +180,8 @@ class PointGrantsTest extends ConsoleTestCase
 
         $this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'step:1', 10);
 
-        $response = $this->send($this->request('PATCH', '/api/posts/1', [
-            'authenticatedAs' => self::VOTER,
-            'json'            => ['data' => ['attributes' => ['vote' => 'up']]],
-        ]));
-
-        $this->assertSame(200, $response->getStatusCode());
-        $this->assertSame(13, $this->points(), 'three from votes, ten granted');
+        $this->assertSame(200, $this->vote(self::VOTER, 'up'));
+        $this->assertSame(13, $this->points(self::AUTHOR), 'three from votes, ten granted');
     }
 
     #[Test]
@@ -262,10 +189,10 @@ class PointGrantsTest extends ConsoleTestCase
     {
         $this->boot(['fof-gamification.autoUpvotePosts' => 1, 'fof-gamification.firstPostOnly' => 0]);
 
-        $this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'step:1', 10);
+        $this->grants()->grant($this->user(1), 'onramp', 'step:1', 10);
 
         $response = $this->send($this->request('POST', '/api/posts', [
-            'authenticatedAs' => self::AUTHOR,
+            'authenticatedAs' => 1,
             'json'            => ['data' => [
                 'attributes'    => ['content' => 'another reply'],
                 'relationships' => ['discussion' => ['data' => ['type' => 'discussions', 'id' => '1']]],
@@ -273,9 +200,7 @@ class PointGrantsTest extends ConsoleTestCase
         ]));
 
         $this->assertSame(201, $response->getStatusCode());
-        $this->assertSame(1, $this->database()->table('post_votes')->where('user_id', self::AUTHOR)->count(), 'the auto-upvote was cast');
-
-        $this->assertSame(13, $this->points(), 'three from votes, ten granted');
+        $this->assertSame(11, $this->points(1), 'one from the auto-upvote, ten granted');
     }
 
     #[Test]
@@ -289,7 +214,7 @@ class PointGrantsTest extends ConsoleTestCase
 
         $this->runCommand(['command' => 'fof:gamification:resyncUsers']);
 
-        $this->assertSame(12, $this->points());
+        $this->assertSame(12, $this->points(self::AUTHOR));
     }
 
     #[Test]
@@ -321,7 +246,7 @@ class PointGrantsTest extends ConsoleTestCase
 
         $output = $this->runCommand(['command' => 'fof:gamification:resyncUsers']);
 
-        $this->assertSame(2, $this->points(), 'votes only, as before grants existed');
+        $this->assertSame(2, $this->points(self::AUTHOR), 'votes only, as before grants existed');
         $this->assertSame(0, $this->points(self::VOTER));
         $this->assertStringContainsString('Updated 0 users.', $output);
     }
@@ -335,7 +260,7 @@ class PointGrantsTest extends ConsoleTestCase
         $this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'step:1', 10);
 
         $this->assertTrue($this->grants()->revoke($this->user(self::AUTHOR), 'onramp', 'step:1'));
-        $this->assertSame(2, $this->points());
+        $this->assertSame(2, $this->points(self::AUTHOR));
         $this->assertSame(0, $this->grantRows());
         $this->assertSame(0, $this->grants()->total($this->user(self::AUTHOR)));
 
@@ -354,7 +279,7 @@ class PointGrantsTest extends ConsoleTestCase
 
         $this->grants()->revoke($this->user(self::AUTHOR), 'onramp', 'step:1');
 
-        $this->assertSame(6, $this->points());
+        $this->assertSame(6, $this->points(self::AUTHOR));
         $this->assertSame(7, $this->points(self::BYSTANDER));
     }
 
@@ -363,19 +288,14 @@ class PointGrantsTest extends ConsoleTestCase
     {
         $this->boot();
 
-        $this->assertSame([], $this->rankIds());
-
         $this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'step:1', 3);
-        $this->assertSame([1], $this->rankIds(), 'five points reaches the first rank');
-
-        $this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'step:2', 20);
-        $this->assertSame([1, 2], $this->rankIds());
+        $this->assertSame([1, 2], $this->rankIds(self::AUTHOR), 'five points reaches the second rank');
 
         $this->grants()->revoke($this->user(self::AUTHOR), 'onramp', 'step:1');
-        $this->assertSame([1, 2], $this->rankIds(), 'twenty-two is still past both');
+        $this->assertSame([1], $this->rankIds(self::AUTHOR));
 
-        $this->grants()->revoke($this->user(self::AUTHOR), 'onramp', 'step:2');
-        $this->assertSame([], $this->rankIds(), 'and both go when the points do');
+        $this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'penalty:1', -2);
+        $this->assertSame([], $this->rankIds(self::AUTHOR));
     }
 
     #[Test]
@@ -405,10 +325,10 @@ class PointGrantsTest extends ConsoleTestCase
 
         $this->assertTrue($this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'step:1', 10));
 
-        $this->assertSame(12, $this->points());
+        $this->assertSame(12, $this->points(self::AUTHOR));
         $this->assertSame([], $this->pointsUpdates, 'no event');
         $this->assertSame([], $this->jobsRun, 'and no group change');
-        $this->assertSame([1], $this->rankIds(), 'but the rank that 12 points had already reached is put right');
+        $this->assertSame([1, 2], $this->rankIds(self::AUTHOR), 'but the ranks that 12 points had already reached are put right');
     }
 
     #[Test]
@@ -428,8 +348,64 @@ class PointGrantsTest extends ConsoleTestCase
 
         $this->assertTrue($grants->grant($author, 'onramp', 'step:2', 5));
 
-        $this->assertSame(12, $this->points());
+        $this->assertSame(12, $this->points(self::AUTHOR));
         $this->assertSame([], $this->pointsUpdates, "the instance's earlier save is not mistaken for this one");
+    }
+
+    #[Test]
+    public function a_grant_or_revocation_whose_recount_fails_can_be_tried_again()
+    {
+        $this->boot();
+
+        $failing = new PointGrants(new class($this->app()->getContainer()->make(Dispatcher::class), $this->app()->getContainer()->make(Queue::class), $this->app()->getContainer()->make(SettingsRepositoryInterface::class)) extends Gamification {
+            public function refreshPoints(User $user): void
+            {
+                throw new RuntimeException('The recount failed.');
+            }
+        });
+
+        foreach (['grant' => [[10], 12], 'revoke' => [[], 2]] as $method => [$arguments, $points]) {
+            $call = fn (PointGrants $grants) => $grants->$method($this->user(self::AUTHOR), 'onramp', 'step:1', ...$arguments);
+
+            try {
+                $call($failing);
+                $this->fail("A failed $method went unnoticed.");
+            } catch (RuntimeException) {
+            }
+
+            $this->assertTrue($call($this->grants()), $method);
+            $this->assertSame($points, $this->points(self::AUTHOR));
+        }
+    }
+
+    #[Test]
+    public function granting_leaves_the_callers_unsaved_changes_alone()
+    {
+        $this->boot();
+
+        $author = $this->user(self::AUTHOR);
+        $author->username = 'unsaved';
+
+        $this->grants()->grant($author, 'onramp', 'step:1', 10);
+
+        $this->assertSame('normal', $this->user(self::AUTHOR)->username);
+        $this->assertSame(12, $author->votes);
+        $this->assertSame(['username'], array_keys($author->getDirty()));
+    }
+
+    #[Test]
+    public function granted_points_do_not_count_towards_the_leaderboard_score()
+    {
+        $this->boot();
+
+        $this->grants()->grant($this->user(self::BYSTANDER), 'onramp', 'step:1', 50);
+
+        $response = $this->send($this->request('GET', '/api/leaderboard-entries', ['authenticatedAs' => 1])
+            ->withQueryParams(['filter' => ['metric' => 'votes', 'period' => 'all'], 'include' => 'user']));
+
+        $entries = json_decode($response->getBody()->getContents(), true)['data'];
+
+        $this->assertSame([[(string) self::AUTHOR, 2]], array_map(fn (array $entry) => [$entry['relationships']['user']['data']['id'], $entry['attributes']['score']], $entries));
     }
 
     #[Test]
@@ -473,14 +449,14 @@ class PointGrantsTest extends ConsoleTestCase
         $this->boot();
 
         $this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'step:1', 10);
-        $this->assertSame(12, $this->points());
+        $this->assertSame(12, $this->points(self::AUTHOR));
 
         $response = $this->send($this->request('DELETE', '/api/posts/2', ['authenticatedAs' => 1]));
 
         $this->assertSame(204, $response->getStatusCode());
         $this->assertSame(1, $this->grantRows());
 
-        $this->assertSame(10, $this->points(), 'the votes went with the post, the grant stayed');
+        $this->assertSame(10, $this->points(self::AUTHOR), 'the votes went with the post, the grant stayed');
     }
 
     #[Test]
@@ -519,7 +495,6 @@ class PointGrantsTest extends ConsoleTestCase
             }
         }
 
-        // The limits themselves fit, multibyte characters included.
         $source = str_repeat('é', PointGrants::SOURCE_LENGTH);
         $reason = str_repeat('é', PointGrants::REASON_LENGTH);
         $this->assertTrue($this->grants()->grant($this->user(self::AUTHOR), $source, $reason, 1));

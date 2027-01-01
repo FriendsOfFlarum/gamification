@@ -353,13 +353,14 @@ class PointRecountTest extends EnhancedTestCase
                 ...array_map(fn (int $id) => ['post_id' => $id, 'user_id' => self::VOTER, 'value' => 1], $ids),
                 ...array_map(fn (int $id) => ['post_id' => $id + 100, 'user_id' => 1, 'value' => 1], $ids),
             ],
+            'gamification_point_grants' => array_map(fn (int $id) => ['user_id' => $id, 'source' => 'quests', 'reason' => 'quest:1', 'points' => $id], $ids),
         ]);
 
         foreach (['/api/discussions/1', '/api/users/'.self::VOTER] as $path) {
             $this->assertSame(204, $this->send($this->request('DELETE', $path, ['authenticatedAs' => 1]))->getStatusCode());
         }
 
-        $this->assertSame(0, $this->points(17));
+        $this->assertSame(17, $this->points(17), 'the votes are gone, the grant stays');
         $this->assertSame(0, (int) $this->database()->table('discussions')->where('id', 17)->value('votes'));
     }
 }

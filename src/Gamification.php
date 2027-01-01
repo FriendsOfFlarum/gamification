@@ -129,9 +129,12 @@ class Gamification
 
         $this->queueGroupChanges($users);
 
-        foreach ($changed as $user) {
-            $this->events->dispatch(new UserPointsUpdated($user));
-        }
+        // A caller's own transaction may still roll the points back.
+        User::query()->getConnection()->afterCommit(function () use ($changed): void {
+            foreach ($changed as $user) {
+                $this->events->dispatch(new UserPointsUpdated($user));
+            }
+        });
 
         return $changed->count();
     }

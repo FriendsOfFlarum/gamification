@@ -17,8 +17,8 @@ use FoF\Gamification\Rank;
 use FoF\Gamification\Vote;
 
 /**
- * The votes a member has cast and the points they were granted, for flarum/gdpr. Their points and last vote time are columns on
- * `users`: its own User type exports both.
+ * The votes a member has cast and the points they were granted, for flarum/gdpr. Their points and
+ * last vote time are columns on `users`: its own User type exports both.
  */
 class Votes extends Type
 {
@@ -81,7 +81,7 @@ class Votes extends Type
 
     public function anonymize(): void
     {
-        // The votes stay, belonging to the anonymised account, so other members keep their points.
+        // Votes and grants stay with the anonymised account: removing its votes would take points from other members.
     }
 
     public function delete(): void

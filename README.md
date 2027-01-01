@@ -88,11 +88,11 @@ $grants->revoke($user, 'my-extension', 'quest:42');
 $grants->total($user);
 ```
 
-`source` names your extension (up to 100 characters) and `reason` what the points were for (up to 150). Use plain machine-readable reasons such as `quest:42`: on MySQL, reasons that differ only in letter case or accents count as the same grant. When a grant or revocation changes a member's total, their ranks are updated and `FoF\Gamification\Events\UserPointsUpdated` is dispatched, as for a vote. A member's grants are deleted with them.
+`source` names your extension (up to 100 characters) and `reason` what the points were for (up to 150). Use plain machine-readable reasons such as `quest:42`, with nothing personal or internal in them: members see both in their data export, and they stay when an account is anonymized. On MySQL, reasons that differ only in letter case or accents count as the same grant. When a grant or revocation changes a member's total, their ranks are updated and `FoF\Gamification\Events\UserPointsUpdated` is dispatched, as for a vote. Inside a database transaction of your own, make the grant first, or after it commits, so the recount sees the latest votes. A member's grants are deleted with them.
 
 Granted points count towards ranks and automatic groups, not the leaderboard: its Score ranking is upvotes minus downvotes. To rank members by what your extension rewards, add a ranking of your own (above).
 
-`PointGrants` is new in 2.1. If your extension also supports 2.0, check `class_exists(PointGrants::class)` first.
+If gamification is optional for your extension, grant only while it is enabled: register the listener that does it inside `whenExtensionEnabled('fof-gamification', …)`, as above, or check `ExtensionManager::isEnabled('fof-gamification')`. The class can be loaded while the extension is disabled, but its table may not exist. `PointGrants` is new in 2.1: to support 2.0 as well, also check `class_exists(PointGrants::class)`.
 
 ### Links
 
