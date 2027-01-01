@@ -4,7 +4,7 @@ import DiscussionControls from 'flarum/forum/utils/DiscussionControls';
 export default (post, upvoted, downvoted, load, discussion = post.discussion()) => {
   if (!app.session.user) {
     // We use this instead of showing LogInModal so that extensions can override it
-    DiscussionControls.replyAction.call(discussion, true);
+    DiscussionControls.replyAction.call(discussion, true, false).catch(() => {});
     return;
   } else if (discussion && !discussion.canVote() && !post.canVote()) {
     return;

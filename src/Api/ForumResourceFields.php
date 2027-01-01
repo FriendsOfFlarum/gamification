@@ -85,7 +85,7 @@ class ForumResourceFields
     {
         $value = $this->settings->get($key);
 
-        if ($value === null) {
+        if (!$value) {
             return null;
         }
 

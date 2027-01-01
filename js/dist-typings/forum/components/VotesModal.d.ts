@@ -5,4 +5,4 @@ export default class VotesModal extends Modal<import("flarum/common/components/M
     content(): JSX.Element;
     load(): Promise<void>;
 }
-import Modal from "flarum/common/components/Modal";
+import Modal from 'flarum/common/components/Modal';

@@ -2,22 +2,23 @@
   "name": "@fof/gamification",
   "private": true,
   "prettier": "@flarum/prettier-config",
-  "dependencies": {
-    "lodash.debounce": "^4.0.8"
-  },
+  "dependencies": {},
   "devDependencies": {
-    "@babel/runtime": "^7.29.7",
-    "@flarum/jest-config": "^2.0.0",
+    "@babel/runtime": "^7.29.20",
+    "@flarum/jest-config": "^2.2.0",
     "@flarum/prettier-config": "^1.0.0",
     "cross-env": "^10.1.0",
     "flarum-tsconfig": "^2.0.0",
-    "flarum-webpack-config": "^3.0.2",
-    "jquery": "^3.6.0",
-    "mithril": "^2.2",
-    "prettier": "^3.0.3",
-    "typescript-coverage-report": "^0.6.1",
-    "webpack": "^5.89.0",
+    "flarum-webpack-config": "^3.1.4",
+    "jquery": "^3.8.0",
+    "mithril": "^2.3.8",
+    "prettier": "^3.10.3",
+    "typescript-coverage-report": "^2.1.2",
+    "webpack": "^5.114.5",
     "webpack-cli": "^5.1.4"
+  },
+  "resolutions": {
+    "**/type-coverage-core/minimatch": "^11.0.33"
   },
   "scripts": {
     "dev": "webpack --mode development --watch",
@@ -25,7 +26,7 @@
     "analyze": "cross-env ANALYZER=true yarn run build",
     "format": "prettier --write src",
     "format-check": "prettier --check src",
-    "clean-typings": "npx rimraf dist-typings && mkdir dist-typings",
+    "clean-typings": "rm -rf dist-typings && mkdir dist-typings",
     "build-typings": "yarn run clean-typings && ([ -e src/@types ] && cp -r src/@types dist-typings/@types || true) && tsc && yarn run post-build-typings",
     "post-build-typings": "find dist-typings -type f -name '*.d.ts' -print0 | xargs -0 sed -i 's,../src/@types,@types,g'",
     "check-typings": "tsc --noEmit --emitDeclarationOnly false",

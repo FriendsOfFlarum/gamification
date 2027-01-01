@@ -12,6 +12,8 @@
 namespace FoF\Gamification\Tests;
 
 use Flarum\Testing\integration\TestCase as BaseTestCase;
+use Flarum\Testing\integration\UsesTmpDir;
+use Illuminate\Filesystem\Filesystem;
 use Laminas\Diactoros\ServerRequest;
 use Laminas\Diactoros\Stream;
 use Laminas\Diactoros\UploadedFile;
@@ -19,6 +21,16 @@ use Psr\Http\Message\ServerRequestInterface;
 
 class EnhancedTestCase extends BaseTestCase
 {
+    use UsesTmpDir;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // The cache is on disk, so it would carry one test's leaderboard over to the next.
+        (new Filesystem())->cleanDirectory($this->tmpDir().'/storage/cache');
+    }
+
     protected function request(string $method, string $path, array $options = []): ServerRequestInterface
     {
         // Check if 'multipart' is in options
@@ -47,7 +59,7 @@ class EnhancedTestCase extends BaseTestCase
                 $fileData['type'] ?? 'application/octet-stream'
             );
 
-            $uploadedFiles['files'][] = $uploadedFile;
+            $uploadedFiles[$fileData['name'] ?? 'files'] = $uploadedFile;
         }
 
         $request = new ServerRequest([], $uploadedFiles, $path, $method);

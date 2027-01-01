@@ -12,15 +12,21 @@
 namespace FoF\Gamification\Console;
 
 use Flarum\Discussion\Discussion;
-use FoF\Gamification\Vote;
+use FoF\Gamification\Gamification;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Collection;
 
 class ResyncDiscussionVotes extends Command
 {
     protected $signature = 'fof:gamification:resync';
-    protected $description = 'Resync discussion vote counts';
+    protected $description = 'Resync discussion vote counts and trending';
 
     protected int $updateCount = 0;
+
+    public function __construct(protected Gamification $gamification)
+    {
+        parent::__construct();
+    }
 
     public function handle(): void
     {
@@ -28,16 +34,10 @@ class ResyncDiscussionVotes extends Command
 
         $this->output->progressStart(Discussion::query()->count());
 
-        Discussion::query()->each(function (Discussion $discussion) {
-            $pre = $discussion->votes;
-            $discussion = Vote::updateDiscussionVotes($discussion);
+        Discussion::query()->chunkById(Gamification::CHUNK_SIZE, function (Collection $discussions) {
+            $this->updateCount += $this->gamification->recountDiscussions($discussions);
 
-            if ($pre !== $discussion->votes) {
-                $this->updateCount++;
-                $discussion->save();
-            }
-
-            $this->output->progressAdvance();
+            $this->output->progressAdvance($discussions->count());
         });
 
         $this->output->progressFinish();

@@ -12,25 +12,23 @@
 namespace FoF\Gamification\Listeners;
 
 use Flarum\Post\Event\Deleted;
-use FoF\Gamification\Rank;
-use FoF\Gamification\Vote;
+use FoF\Gamification\Gamification;
 
 class RemoveVoteHandler
 {
+    public function __construct(
+        protected Gamification $gamification
+    ) {
+    }
+
     public function handle(Deleted $event): void
     {
-        $post = $event->post;
+        $author = $event->post->user;
 
-        $voteNumber = Vote::calculate(['post_id' => $post->id]);
-        $user = $event->post->user;
-        $user->votes = $user->votes - $voteNumber;
-
-        $user->save();
-
-        $ranks = Rank::whereBetween('points', [$user->votes + 1, $user->votes + 2])->get();
-
-        if (null !== $ranks) {
-            $user->ranks()->detach($ranks);
+        // The post's votes went with it, so recounting is all it takes. Saving an author who was
+        // deleted in the same request would insert them again.
+        if ($author?->exists) {
+            $this->gamification->refreshPoints($author);
         }
     }
 }
