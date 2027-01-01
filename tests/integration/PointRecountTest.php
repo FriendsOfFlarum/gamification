@@ -12,10 +12,10 @@
 namespace FoF\Gamification\Tests\integration;
 
 use Carbon\Carbon;
-use Flarum\User\User;
-use Flarum\Post\Post;
 use Flarum\Discussion\Discussion;
+use Flarum\Post\Post;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
+use Flarum\User\User;
 use FoF\Gamification\Console\ResyncDiscussionVotes;
 use FoF\Gamification\Console\ResyncUserVotes;
 use FoF\Gamification\Events\UserPointsUpdated;

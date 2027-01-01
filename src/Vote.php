@@ -17,13 +17,13 @@ use Flarum\Post\Post;
 use Flarum\User\User;
 
 /**
- * @property int  $id
- * @property int  $user_id
- * @property int  $post_id
- * @property int  $value
+ * @property int                 $id
+ * @property int                 $user_id
+ * @property int                 $post_id
+ * @property int                 $value
  * @property \Carbon\Carbon|null $created_at
- * @property Post|null $post
- * @property User|null $user
+ * @property Post|null           $post
+ * @property User|null           $user
  */
 class Vote extends AbstractModel
 {
