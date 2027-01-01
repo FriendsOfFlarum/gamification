@@ -9,19 +9,18 @@
  * file that was distributed with this source code.
  */
 
-use Flarum\Group\Permission;
 use Illuminate\Database\Schema\Builder;
 
 return [
     'up' => function (Builder $schema) {
-        Permission::query()
+        $schema->getConnection()->table('group_permission')
             ->where('permission', 'discussion.vote')
             ->update([
                 'permission' => 'discussion.votePosts',
             ]);
     },
     'down' => function (Builder $schema) {
-        Permission::query()
+        $schema->getConnection()->table('group_permission')
             ->where('permission', 'discussion.votePosts')
             ->update([
                 'permission' => 'discussion.vote',
