@@ -270,12 +270,12 @@ class PointRecountTest extends EnhancedTestCase
      */
     protected function allowedRepeatedQueries(): array
     {
-        $updates = [
-            'update "users" set "votes" = ? where "id" = ?',
-            'update "discussions" set "votes" = ? where "id" = ?',
-        ];
+        $grammar = $this->database()->getQueryGrammar();
 
-        return [...$updates, ...str_replace('"', '`', $updates)];
+        return array_map(
+            fn (string $table) => 'update '.$grammar->wrapTable($table).' set '.$grammar->wrap('votes').' = ? where '.$grammar->wrap('id').' = ?',
+            ['users', 'discussions']
+        );
     }
 
     #[Test]
