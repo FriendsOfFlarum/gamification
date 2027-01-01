@@ -332,24 +332,26 @@ class PointGrantsTest extends ConsoleTestCase
     }
 
     #[Test]
-    public function an_unchanged_total_announces_nothing_on_a_user_saved_before()
+    public function a_grant_in_the_callers_transaction_is_announced_once_that_commits()
     {
-        $this->boot();
-        $grants = $this->grants();
-        $author = $this->user(self::AUTHOR);
-        $this->assertTrue($grants->grant($author, 'onramp', 'step:1', 10));
-
-        // A grant written behind the service's back, so that the next grant
-        // on the same instance lands on the total the instance already has.
-        $this->database()->table('gamification_point_grants')->insert([
-            'user_id' => self::AUTHOR, 'source' => 'elsewhere', 'reason' => 'x', 'points' => -5,
-        ]);
+        $this->boot(['fof-gamification.autoAssignedGroups' => json_encode([
+            ['groupId' => self::REWARD_GROUP, 'minPoints' => 10, 'maxPoints' => null],
+        ])]);
         $this->listen();
+        $database = $this->database();
 
-        $this->assertTrue($grants->grant($author, 'onramp', 'step:2', 5));
+        $database->beginTransaction();
+        $this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'step:1', 10);
+        $database->rollBack();
 
-        $this->assertSame(12, $this->points(self::AUTHOR));
-        $this->assertSame([], $this->pointsUpdates, "the instance's earlier save is not mistaken for this one");
+        $this->assertSame([[], [], 0, 2], [$this->pointsUpdates, $this->jobsRun, $this->grantRows(), $this->points(self::AUTHOR)], 'rolled back');
+
+        $database->beginTransaction();
+        $this->grants()->grant($this->user(self::AUTHOR), 'onramp', 'step:1', 10);
+        $this->assertSame([[], []], [$this->pointsUpdates, $this->jobsRun], 'not committed yet');
+        $database->commit();
+
+        $this->assertSame([[12], [AutoAssignUserGroups::class]], [$this->pointsUpdates, $this->jobsRun], 'committed');
     }
 
     #[Test]
@@ -370,7 +372,9 @@ class PointGrantsTest extends ConsoleTestCase
             try {
                 $call($failing);
                 $this->fail("A failed $method went unnoticed.");
-            } catch (RuntimeException) {
+            } catch (RuntimeException $e) {
+                // PHPUnit's own failures are RuntimeExceptions too.
+                $this->assertSame('The recount failed.', $e->getMessage());
             }
 
             $this->assertTrue($call($this->grants()), $method);
