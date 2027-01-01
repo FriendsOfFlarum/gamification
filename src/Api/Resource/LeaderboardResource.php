@@ -131,6 +131,7 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
         // Resolve the named people in one query so the client has names and
         // avatars without a second round trip.
         $users = User::query()
+            ->whereVisibleTo($context->getActor())
             // Serializing a user reads its groups, which would otherwise be
             // fetched one user at a time.
             ->with('groups')
@@ -288,6 +289,7 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
 
         // One query for the whole page rather than one per row.
         $users = User::query()
+            ->whereVisibleTo($context->getActor())
             ->with('groups')
             ->whereIn('id', $rows->pluck('user_id')->all())
             ->get()

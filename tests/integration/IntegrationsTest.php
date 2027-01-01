@@ -18,6 +18,7 @@ use Flarum\Mcp\Capability\CapabilityRegistry;
 use Flarum\Realtime\Push\RealtimeRegistry;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use FoF\Gamification\Data\Votes;
+use FoF\Gamification\EnabledTags;
 use FoF\Gamification\Events\PostWasVoted;
 use FoF\Gamification\Tests\EnhancedTestCase;
 use FoF\Gamification\Vote;
@@ -130,5 +131,54 @@ class IntegrationsTest extends EnhancedTestCase
 
         $this->assertNotEmpty($registry->description('ranks'));
         $this->assertNotEmpty($registry->description('leaderboard-entries'));
+    }
+
+    #[Test]
+    public function erasing_a_voter_recounts_what_they_voted_on(): void
+    {
+        $this->extension('flarum-gdpr');
+
+        $this->vote(self::VOTER, 'up');
+        $this->assertSame(1, $this->points(self::AUTHOR));
+
+        $exported = $this->gdprDataType(Votes::class, self::AUTHOR)->export();
+        $this->assertSame([['name' => 'Rookie', 'points' => 1]], json_decode($exported[0]['gamification/ranks.json'], true));
+
+        $this->gdprDataType(Votes::class, self::VOTER)->delete();
+
+        $this->assertSame(0, $this->points(self::AUTHOR));
+        $this->assertSame([], $this->rankIds(self::AUTHOR));
+        $this->assertSame(0, (int) $this->database()->table('discussions')->where('id', 1)->value('votes'));
+    }
+
+    #[Test]
+    public function converting_likes_is_audited_and_happens_once(): void
+    {
+        $this->extension('flarum-audit', 'flarum-likes');
+
+        $convert = fn (): int => $this->send($this->request('POST', '/api/fof/gamification/convert', ['authenticatedAs' => 1]))->getStatusCode();
+
+        $this->assertSame(204, $convert());
+        $this->assertSame(1, $this->database()->table('audit_log')->where('action', 'fof-gamification.likes_converted')->count());
+        $this->assertSame('0', (string) $this->database()->table('settings')->where('key', 'fof-gamification.convertedLikes')->value('value'));
+
+        $this->database()->table('post_likes')->insert(['post_id' => 1, 'user_id' => self::VOTER]);
+        $this->assertSame(204, $convert());
+        $this->assertSame(0, $this->database()->table('post_votes')->count());
+    }
+
+    #[Test]
+    public function resetting_the_settings_gives_the_tags_a_new_forum_would_have(): void
+    {
+        $response = $this->send($this->request('DELETE', '/api/settings', [
+            'authenticatedAs' => 1,
+            'json'            => ['extensionId' => 'fof-gamification', 'keys' => [EnabledTags::SETTING]],
+        ]));
+
+        $this->assertSame(204, $response->getStatusCode());
+        $this->assertSame(
+            [(string) self::GAMIFIED_TAG, (string) self::PLAIN_TAG],
+            json_decode($this->database()->table('settings')->where('key', EnabledTags::SETTING)->value('value'), true)
+        );
     }
 }

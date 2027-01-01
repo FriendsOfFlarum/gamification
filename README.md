@@ -37,7 +37,7 @@ All of these are optional:
 - **Audit**: changes to ranks are logged.
 - **Suspend**: suspended members can be left off the leaderboard.
 - **Likes**: existing likes can be converted into upvotes.
-- **MCP**: AI assistants can read the ranks and the leaderboard.
+- **MCP**: AI assistants can read the ranks and the leaderboard, and vote as the member they act for.
 
 ### Commands
 

@@ -11,6 +11,7 @@
 
 namespace FoF\Gamification\Tests\unit;
 
+use FoF\Gamification\LeaderboardEligibility;
 use Illuminate\Database\Capsule\Manager;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
@@ -185,5 +186,41 @@ class MigrationsTest extends TestCase
             ['tag1.discussion.votePosts', 'tag2.discussion.votePosts'],
             $db->table('group_permission')->where('permission', 'like', 'tag%')->orderBy('permission')->pluck('permission')->all()
         );
+    }
+
+    #[Test]
+    public function excluded_usernames_become_ids(): void
+    {
+        $db = $this->schema->getConnection();
+        $db->table('users')->insert([['id' => 1, 'username' => 'alice'], ['id' => 2, 'username' => 'bob'], ['id' => 3, 'username' => 'carol']]);
+        $db->table('settings')->insert(['key' => 'fof-gamification.blockedUsers', 'value' => 'alice, carol']);
+
+        $this->migrateTo();
+
+        $this->assertSame('[1,3]', $this->excludedUsers());
+    }
+
+    #[Test]
+    public function exclusions_a_beta_lost_are_restored_but_chosen_ones_are_kept(): void
+    {
+        $this->migrateTo();
+
+        $db = $this->schema->getConnection();
+        $db->table('users')->insert([['id' => 1, 'username' => 'alice'], ['id' => 2, 'username' => 'bob']]);
+        $db->table('settings')->updateOrInsert(['key' => 'fof-gamification.blockedUsers'], ['value' => 'alice']);
+
+        $restore = $this->migrations()['2027_01_01_000000_restore_excluded_users'];
+
+        $restore['up']($this->schema);
+        $this->assertSame('[1]', $this->excludedUsers());
+
+        $db->table('settings')->where('key', LeaderboardEligibility::EXCLUDED_USERS)->update(['value' => '[2]']);
+        $restore['up']($this->schema);
+        $this->assertSame('[2]', $this->excludedUsers());
+    }
+
+    private function excludedUsers(): ?string
+    {
+        return $this->schema->getConnection()->table('settings')->where('key', LeaderboardEligibility::EXCLUDED_USERS)->value('value');
     }
 }

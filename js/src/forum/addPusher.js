@@ -11,9 +11,6 @@ const refresh = (postId) => {
   refreshers[postId]();
 };
 
-/**
- * Keeps the open discussion's votes up to date through flarum/pusher.
- */
 export default function addPusher() {
   const onNewVote = ({ post_id: postId }) => {
     if (app.store.getById('posts', postId)) refresh(postId);

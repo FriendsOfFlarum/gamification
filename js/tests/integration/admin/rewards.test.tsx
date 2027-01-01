@@ -1,8 +1,10 @@
+import { jest } from '@jest/globals';
 import bootstrapAdmin from '@flarum/jest-config/src/bootstrap/admin';
 import app from 'flarum/admin/app';
 import Stream from 'flarum/common/utils/Stream';
 import mq from 'mithril-query';
 import AutoAssignedGroupsSetting from '../../../src/admin/components/AutoAssignedGroupsSetting';
+import ExcludedUsersSetting from '../../../src/admin/components/ExcludedUsersSetting';
 import RankList from '../../../src/admin/components/RankList';
 import extend from '../../../src/admin/extend';
 
@@ -42,4 +44,27 @@ it('lists the group rules, with a blank row to add one', () => {
 
   expect(setting.find('tbody tr')).toHaveLength(2);
   expect(setting.find('tbody input').map((input: any) => input.value)).toEqual(['20', '', '', '']);
+});
+
+it('saves only the field that was changed', () => {
+  const save = jest.spyOn(app.store.getById('ranks', '2') as any, 'save').mockResolvedValue(undefined);
+  const list = mq(RankList);
+
+  list.find('.RankList-name')[0].value = 'Fresh';
+  list.trigger('.RankList-name', 'change');
+
+  expect(save).toHaveBeenCalledWith({ name: 'Fresh' });
+});
+
+it.each([
+  [404, '[]'],
+  [500, '[7]'],
+])('after a %i, the excluded users are %s', async (status, expected) => {
+  jest.spyOn(app.store, 'find').mockRejectedValue({ status });
+  const value = Stream('[7]');
+
+  mq(ExcludedUsersSetting, { value });
+  await new Promise((resolve) => setTimeout(resolve));
+
+  expect(value()).toBe(expected);
 });

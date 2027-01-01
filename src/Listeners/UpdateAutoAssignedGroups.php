@@ -11,6 +11,7 @@
 
 namespace FoF\Gamification\Listeners;
 
+use Flarum\Settings\SettingsRepositoryInterface;
 use FoF\Gamification\Events\UserPointsUpdated;
 use FoF\Gamification\Jobs\AutoAssignUserGroups;
 use Illuminate\Contracts\Queue\Queue;
@@ -18,12 +19,15 @@ use Illuminate\Contracts\Queue\Queue;
 class UpdateAutoAssignedGroups
 {
     public function __construct(
-        protected Queue $queue
+        protected Queue $queue,
+        protected SettingsRepositoryInterface $settings
     ) {
     }
 
     public function handle(UserPointsUpdated $event): void
     {
-        $this->queue->push(new AutoAssignUserGroups($event->user));
+        if (json_decode($this->settings->get('fof-gamification.autoAssignedGroups') ?: '[]', true)) {
+            $this->queue->push((new AutoAssignUserGroups($event->user))->afterCommit());
+        }
     }
 }

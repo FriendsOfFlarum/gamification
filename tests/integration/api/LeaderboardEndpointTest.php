@@ -13,6 +13,7 @@ namespace FoF\Gamification\Tests\integration\api;
 
 use Carbon\Carbon;
 use Flarum\Discussion\Discussion;
+use Flarum\Extend;
 use Flarum\Group\Group;
 use Flarum\Post\Post;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
@@ -367,5 +368,17 @@ class LeaderboardEndpointTest extends EnhancedTestCase
         $response = $this->send($this->request('GET', '/api/leaderboard-entries', ['authenticatedAs' => 3]));
 
         $this->assertEquals(403, $response->getStatusCode());
+    }
+
+    #[Test]
+    public function members_the_actor_may_not_see_are_left_out()
+    {
+        $this->extend((new Extend\ModelVisibility(User::class))->scope(fn ($actor, $query) => $query->where('users.id', '!=', 4)));
+        $this->boot();
+
+        $body = $this->get(['filter' => ['metric' => 'votes', 'period' => 'all']]);
+
+        $this->assertSame(['5', '3'], array_map(fn ($row) => $row['relationships']['user']['data']['id'], $body['data']));
+        $this->assertNotContains('bob', array_column($body['meta']['highlights'] ?? [], 'username'));
     }
 }

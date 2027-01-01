@@ -1,5 +1,5 @@
 import { extend } from 'flarum/common/extend';
-import FormGroup from 'flarum/common/components/FormGroup';
+import FormGroup, { type IFormGroupAttrs } from 'flarum/common/components/FormGroup';
 import extractText from 'flarum/common/utils/extractText';
 import type { ComponentAttrs } from 'flarum/common/Component';
 import type Component from 'flarum/common/Component';
@@ -17,9 +17,6 @@ export interface SettingFieldAttrs extends ComponentAttrs {
   'aria-label'?: string;
 }
 
-/**
- * The field types this extension's settings use on top of core's, as `fof-gamification.<type>`.
- */
 export default function addSettingFields() {
   const fields: Record<string, new () => Component<SettingFieldAttrs>> = {
     'vote-icon': VoteIconSetting,
@@ -30,11 +27,11 @@ export default function addSettingFields() {
 
   extend(FormGroup.prototype, 'customFieldComponents', (items) => {
     Object.entries(fields).forEach(([type, Field]) => {
-      items.add(`fof-gamification.${type}`, ({ label, help, bidi }: any): Mithril.Children => (
+      items.add(`fof-gamification.${type}`, ({ label, help, stream }: IFormGroupAttrs): Mithril.Children => (
         <div className="Form-group">
           {label ? <label>{label}</label> : null}
           {help ? <div className="helpText">{help}</div> : null}
-          <Field value={bidi} aria-label={label ? extractText(label) : undefined} />
+          <Field value={stream!} aria-label={label ? extractText(label) : undefined} />
         </div>
       ));
     });

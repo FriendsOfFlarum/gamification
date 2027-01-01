@@ -13,6 +13,8 @@ namespace FoF\Gamification\Tests\integration;
 
 use Flarum\Group\Group;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
+use Flarum\User\User;
+use FoF\Gamification\Jobs\AutoAssignUserGroups;
 use FoF\Gamification\Tests\EnhancedTestCase;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -69,5 +71,50 @@ class AutoAssignedGroupsTest extends EnhancedTestCase
 
         $this->assertSame(200, $this->vote(self::VOTER, 'up'));
         $this->assertSame([self::REWARD_GROUP], $this->groupIds());
+    }
+
+    private function assign(): void
+    {
+        $this->app()->getContainer()->call([new AutoAssignUserGroups(User::query()->findOrFail(self::AUTHOR)), 'handle']);
+    }
+
+    #[Test]
+    public function several_rules_for_one_group_give_the_same_answer_every_time(): void
+    {
+        $this->setting('fof-gamification.autoAssignedGroups', json_encode([
+            ['groupId' => self::REWARD_GROUP, 'minPoints' => 0, 'maxPoints' => 5],
+            ['groupId' => self::REWARD_GROUP, 'minPoints' => 100],
+        ]));
+
+        $this->assign();
+        $this->assertSame([self::REWARD_GROUP], $this->groupIds());
+
+        $this->assign();
+        $this->assertSame([self::REWARD_GROUP], $this->groupIds());
+    }
+
+    #[Test]
+    public function a_rule_may_have_only_a_maximum(): void
+    {
+        $this->setting('fof-gamification.autoAssignedGroups', json_encode([
+            ['groupId' => self::REWARD_GROUP, 'maxPoints' => 0],
+        ]));
+
+        $this->assign();
+        $this->assertSame([self::REWARD_GROUP], $this->groupIds());
+
+        $this->vote(self::VOTER, 'up');
+        $this->assertSame([], $this->groupIds());
+    }
+
+    #[Test]
+    public function a_rule_without_points_empties_its_group(): void
+    {
+        $this->setting('fof-gamification.autoAssignedGroups', json_encode([['groupId' => self::REWARD_GROUP]]));
+        $this->app();
+        $this->database()->table('group_user')->insert(['group_id' => self::REWARD_GROUP, 'user_id' => self::AUTHOR]);
+
+        $this->assign();
+        $this->assertSame([], $this->groupIds());
     }
 }

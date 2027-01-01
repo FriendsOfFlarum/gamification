@@ -28,8 +28,8 @@ const toggle = (key: string, section: string, label: string, help?: string) => (
   help: help && trans(`page.${help}`),
 });
 
-/** Enabled or not: a forum that switched to this extension still has its likes. */
-const hasLikes = () => 'flarum-likes' in app.data.extensions;
+/** Flarum Likes may be disabled by now: a forum that switched to this extension still has its likes. */
+const canConvertLikes = () => Boolean(app.data['fof-gamification.canConvertLikes']);
 
 const metricOptions = () =>
   Object.fromEntries(
@@ -67,7 +67,7 @@ export default [
 
     .section(section('rules', 'voting', 'fas fa-check-to-slot'), 100)
     .section(section('appearance', 'voting', 'fas fa-palette'), 90)
-    .section(() => (hasLikes() ? section('likes', 'voting', 'fas fa-right-left')() : null), 80)
+    .section(() => (canConvertLikes() ? section('likes', 'voting', 'fas fa-right-left')() : null), 80)
     .section(section('opening_view', 'leaderboard', 'fas fa-ranking-star'), 70)
     .section(section('exclusions', 'leaderboard', 'fas fa-user-slash'), 60)
     .section(section('images', 'leaderboard', 'fas fa-image'), 50)
@@ -116,7 +116,7 @@ export default [
       60
     )
 
-    .customSetting(() => (hasLikes() ? <ConvertLikes /> : null), 0, 'likes')
+    .customSetting(() => (canConvertLikes() ? <ConvertLikes /> : null), 0, 'likes')
 
     .setting(
       () => ({

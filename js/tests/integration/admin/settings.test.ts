@@ -34,7 +34,7 @@ it('saves the automatic groups under the key the job reads', () => {
   expect(settingKeys()).toContain('autoAssignedGroups');
 });
 
-it('only offers to convert likes where flarum/likes is installed', () => {
+it('does not offer to convert likes where there are none', () => {
   expect(app.registry.getSections(ID).map((section) => section.id)).not.toContain('likes');
 });
 

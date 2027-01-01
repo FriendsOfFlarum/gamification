@@ -2,6 +2,7 @@ import app from 'flarum/admin/app';
 import Component from 'flarum/common/Component';
 import Button from 'flarum/common/components/Button';
 import ColorPreviewInput from 'flarum/common/components/ColorPreviewInput';
+import ItemList from 'flarum/common/utils/ItemList';
 import extractText from 'flarum/common/utils/extractText';
 import type Mithril from 'mithril';
 import Rank from '../../common/models/Rank';
@@ -23,7 +24,6 @@ export default class RankList extends Component {
   view() {
     return (
       <div className="Form-group RankList">
-        <label>{this.trans('ranks')}</label>
         <div className="helpText">{this.trans('help.help')}</div>
 
         {this.ranks().map((rank) => (
@@ -31,19 +31,19 @@ export default class RankList extends Component {
             {this.fields(
               { points: rank.points(), name: rank.name(), color: rank.color(), ...this.drafts[rank.id()!] },
               (changes) => (this.drafts[rank.id()!] = { ...this.drafts[rank.id()!], ...changes }),
-              () => this.save(rank)
-            )}
+              (key) => this.save(rank, key)
+            ).toArray()}
             <Button
               className="Button Button--icon"
               icon="fas fa-times"
               aria-label={extractText(this.trans('delete', { rank: rank.name() }))}
-              onclick={() => rank.delete().then(() => m.redraw())}
+              onclick={() => this.delete(rank)}
             />
           </div>
         ))}
 
         <div className="RankList-row">
-          {this.fields(this.newRank, (changes) => Object.assign(this.newRank, changes))}
+          {this.fields(this.newRank, (changes) => Object.assign(this.newRank, changes)).toArray()}
           <Button
             className="Button Button--primary Button--icon"
             icon="fas fa-plus"
@@ -57,7 +57,9 @@ export default class RankList extends Component {
     );
   }
 
-  protected fields(rank: RankData, update: (changes: Partial<RankData>) => void, commit?: () => void): Mithril.Children {
+  protected fields(rank: RankData, update: (changes: Partial<RankData>) => void, commit?: (key: keyof RankData) => void) {
+    const items = new ItemList<Mithril.Children>();
+
     const field = (key: keyof RankData) => ({
       value: rank[key],
       placeholder: extractText(this.trans(`help.${key}`)),
@@ -65,28 +67,37 @@ export default class RankList extends Component {
       oninput: (e: InputEvent) => update({ [key]: (e.target as HTMLInputElement).value }),
       onchange: (e: { target: EventTarget | { value: string } | null }) => {
         update({ [key]: (e.target as HTMLInputElement).value });
-        commit?.();
+        commit?.(key);
       },
     });
 
-    return [
-      <input className="FormControl RankList-points" type="number" min="0" {...field('points')} />,
-      <input className="FormControl RankList-name" {...field('name')} />,
-      <ColorPreviewInput className="RankList-color" {...field('color')} value={rank.color} />,
-    ];
+    items.add('points', <input className="FormControl RankList-points" type="number" min="0" {...field('points')} />, 30);
+    items.add('name', <input className="FormControl RankList-name" {...field('name')} />, 20);
+    items.add('color', <ColorPreviewInput className="RankList-color" {...field('color')} value={rank.color} />, 10);
+
+    return items;
   }
 
-  protected save(rank: Rank) {
-    const draft = this.drafts[rank.id()!];
+  protected save(rank: Rank, key: keyof RankData) {
+    const id = rank.id()!;
+    const value = this.drafts[id]?.[key];
 
     rank
-      .save(draft)
+      .save({ [key]: value })
       // The request's own error alert says what was wrong; the field goes back to what is saved.
       .catch(() => {})
       .then(() => {
-        if (this.drafts[rank.id()!] === draft) delete this.drafts[rank.id()!];
+        if (this.drafts[id]?.[key] === value) delete this.drafts[id]?.[key];
         m.redraw();
       });
+  }
+
+  protected delete(rank: Rank) {
+    rank
+      .delete()
+      // The request's own error alert says what was wrong.
+      .catch(() => {})
+      .then(() => m.redraw());
   }
 
   protected add() {

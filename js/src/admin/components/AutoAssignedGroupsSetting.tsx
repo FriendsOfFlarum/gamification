@@ -14,9 +14,6 @@ interface Rule {
   maxPoints?: number;
 }
 
-/**
- * The groups members join and leave as their points change.
- */
 export default class AutoAssignedGroupsSetting extends Component<SettingFieldAttrs> {
   protected newRule: Rule = {};
 

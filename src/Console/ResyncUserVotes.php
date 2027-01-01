@@ -43,8 +43,12 @@ class ResyncUserVotes extends Command
             if ($pre !== $user->votes) {
                 $this->updateCount++;
                 $user->save();
+            }
 
-                Rank::syncFor($user);
+            // Ranks may have changed while the points did not.
+            Rank::syncFor($user);
+
+            if ($user->wasChanged('votes')) {
                 $this->events->dispatch(new UserPointsUpdated($user));
             }
 

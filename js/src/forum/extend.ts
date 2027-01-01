@@ -6,6 +6,7 @@ import Discussion from 'flarum/common/models/Discussion';
 import Post from 'flarum/common/models/Post';
 import User from 'flarum/common/models/User';
 
+import VotesUserPage from './components/VotesUserPage';
 import Rank from '../common/models/Rank';
 import LeaderboardEntry from '../common/models/LeaderboardEntry';
 
@@ -14,7 +15,7 @@ export default [
 
   new Extend.Routes() //
     .add('rankings', '/rankings', () => import('./components/RankingsPage'))
-    .add('user.votes', '/u/:username/votes', () => import('./components/VotesUserPage'), UserPageResolver),
+    .add('user.votes', '/u/:username/votes', VotesUserPage, UserPageResolver),
 
   new Extend.Store() //
     .add('leaderboard-entries', LeaderboardEntry),

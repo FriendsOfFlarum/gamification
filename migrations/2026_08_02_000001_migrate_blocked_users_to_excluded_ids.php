@@ -27,29 +27,13 @@ return [
     'up' => function (Builder $schema) {
         $connection = $schema->getConnection();
 
-        $settings = $connection->table('settings');
-
-        if ($settings->where('key', LeaderboardEligibility::EXCLUDED_USERS)->exists()) {
+        if ($connection->table('settings')->where('key', LeaderboardEligibility::EXCLUDED_USERS)->exists()) {
             return;
         }
 
-        $legacy = $settings->where('key', 'fof-gamification.blockedUsers')->value('value');
-
-        // Shared with the filter's legacy fallback so the two cannot disagree
-        // about what the admin typed.
-        $names = LeaderboardEligibility::parseLegacyUsernames(is_string($legacy) ? $legacy : null);
-
-        $ids = $names === []
-            ? []
-            : $connection->table('users')
-                ->whereIn('username', $names)
-                ->pluck('id')
-                ->map(fn ($id) => (int) $id)
-                ->all();
-
-        $settings->insert([
+        $connection->table('settings')->insert([
             'key'   => LeaderboardEligibility::EXCLUDED_USERS,
-            'value' => json_encode($ids),
+            'value' => json_encode(LeaderboardEligibility::legacyExcludedUserIds($connection)),
         ]);
     },
     'down' => function (Builder $schema) {

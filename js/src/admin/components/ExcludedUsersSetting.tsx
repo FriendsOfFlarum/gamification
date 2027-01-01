@@ -4,6 +4,7 @@ import Button from 'flarum/common/components/Button';
 import Tooltip from 'flarum/common/components/Tooltip';
 import extractText from 'flarum/common/utils/extractText';
 import User from 'flarum/common/models/User';
+import type RequestError from 'flarum/common/utils/RequestError';
 import type Mithril from 'mithril';
 import parseSetting from '../utils/parseSetting';
 import type { SettingFieldAttrs } from '../addSettingFields';
@@ -36,8 +37,8 @@ export default class ExcludedUsersSetting extends Component<SettingFieldAttrs> {
   /**
    * Fetch any stored user we cannot already name.
    *
-   * Ids can outlive the users they point at, so anything that does not come
-   * back is dropped from the setting rather than left as an unnameable entry.
+   * Ids can outlive the users they point at, so anyone who no longer exists is
+   * dropped from the setting rather than left as an unnameable entry.
    */
   protected load(): void {
     const missing = this.ids().filter((id) => !this.resolved[id] && !app.store.getById<User>('users', id));
@@ -58,10 +59,9 @@ export default class ExcludedUsersSetting extends Component<SettingFieldAttrs> {
           .then((user) => {
             if (user) this.resolved[id] = user;
           })
-          .catch(() => {
-            // The user no longer exists; drop the id so the setting stops
-            // referring to somebody who cannot be shown or removed.
-            this.setIds(this.ids().filter((stored) => stored !== id));
+          .catch((error: RequestError) => {
+            // Any other failure says nothing about the user, who stays excluded.
+            if (error.status === 404) this.setIds(this.ids().filter((stored) => stored !== id));
           })
       )
     ).then(() => {

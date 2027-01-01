@@ -12,49 +12,51 @@
 namespace FoF\Gamification\Jobs;
 
 use Flarum\Discussion\Discussion;
+use Flarum\Post\Post;
 use Flarum\Settings\SettingsRepositoryInterface;
 use FoF\Gamification\Gamification;
 use FoF\Gamification\Likes;
+use FoF\Gamification\Vote;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Collection;
 
 class ConvertLikesToUpvotes implements ShouldQueue
 {
     use Queueable;
-    use SerializesModels;
 
-    const CHUNK_SIZE = 50;
+    protected const CHUNK_SIZE = 500;
 
-    public function handle(): void
+    public function handle(SettingsRepositoryInterface $settings, Gamification $gamification): void
     {
-        /** @var SettingsRepositoryInterface $settings */
-        $settings = resolve('flarum.settings');
+        $converted = 0;
 
-        /** @var Gamification $gamification */
-        $gamification = resolve(Gamification::class);
+        // Likes may have outlived their post or member while flarum/likes was disabled.
+        Likes::query()
+            ->join('posts', 'posts.id', '=', 'post_likes.post_id')
+            ->join('users', 'users.id', '=', 'post_likes.user_id')
+            ->orderBy('post_likes.post_id')
+            ->orderBy('post_likes.user_id')
+            ->select('post_likes.post_id', 'post_likes.user_id')
+            ->toBase()
+            ->chunk(self::CHUNK_SIZE, function (Collection $likes) use (&$converted) {
+                Vote::query()->upsert(
+                    $likes->map(fn (object $like): array => ['post_id' => $like->post_id, 'user_id' => $like->user_id, 'value' => 1])->all(),
+                    ['post_id', 'user_id'],
+                    ['value']
+                );
 
-        $counter = 0;
+                $converted += $likes->count();
+            });
 
-        $settings->set('fof-gamification.convertedLikes', 'converting');
+        $likedPosts = Likes::query()->select('post_id');
 
-        Likes::query()->orderBy('post_id')->orderBy('user_id')->chunk(self::CHUNK_SIZE, function (Collection $likes) use ($gamification, &$counter) {
-            foreach ($likes as $like) {
-                /** @phpstan-ignore-next-line */
-                $gamification->convertLike($like->post_id, $like->user_id);
-                $counter++;
-            }
-        });
+        $gamification->recount(
+            Post::query()->whereIn('id', $likedPosts)->whereNotNull('user_id')->distinct()->pluck('user_id')->all(),
+            Discussion::query()->whereIn('first_post_id', $likedPosts)->pluck('id')->all()
+        );
 
-        Discussion::chunkById(self::CHUNK_SIZE, function (Collection $discussions) use ($gamification) {
-            foreach ($discussions as $discussion) {
-                /** @var Discussion $discussion */
-                $gamification->calculateTrending($discussion);
-            }
-        });
-
-        $settings->set('fof-gamification.convertedLikes', $counter);
+        $settings->set('fof-gamification.convertedLikes', $converted);
     }
 
     /**

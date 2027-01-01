@@ -94,4 +94,16 @@ class VoteNotificationsTest extends EnhancedTestCase
         $this->assertTrue($job->deleteWhenMissingModels);
         $this->assertSame(1, $this->voteNotifications());
     }
+
+    #[Test]
+    public function the_author_is_not_told_about_votes_on_a_post_they_can_no_longer_see(): void
+    {
+        $this->app();
+        $this->database()->table('post_votes')->insert(['post_id' => 1, 'user_id' => self::VOTER, 'value' => 1]);
+        $this->database()->table('discussions')->where('id', 1)->update(['is_private' => 1]);
+
+        $this->app()->getContainer()->call([new VoteNotificationsJob(Vote::query()->firstOrFail()), 'handle']);
+
+        $this->assertSame(0, $this->voteNotifications());
+    }
 }

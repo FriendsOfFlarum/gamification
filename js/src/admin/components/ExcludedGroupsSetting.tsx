@@ -4,9 +4,6 @@ import Group from 'flarum/common/models/Group';
 import parseSetting from '../utils/parseSetting';
 import type { SettingFieldAttrs } from '../addSettingFields';
 
-/**
- * Picks the groups whose members are kept off the leaderboard.
- */
 export default class ExcludedGroupsSetting extends Component<SettingFieldAttrs> {
   view() {
     return (

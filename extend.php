@@ -20,6 +20,7 @@ use Flarum\Discussion\Discussion;
 use Flarum\Discussion\Event\Started;
 use Flarum\Discussion\Search\DiscussionSearcher;
 use Flarum\Extend;
+use Flarum\Frontend\Document;
 use Flarum\Gdpr\Extend\UserData;
 use Flarum\Mcp\Extend\Mcp;
 use Flarum\Post\Event\Deleted;
@@ -27,6 +28,7 @@ use Flarum\Post\Event\Posted;
 use Flarum\Post\Filter\PostSearcher;
 use Flarum\Post\Post;
 use Flarum\Realtime\Extend\Realtime;
+use Flarum\Settings\Event\Reset;
 use Flarum\User\Search\UserSearcher;
 use Flarum\User\User;
 use FoF\Gamification\Api\Controllers;
@@ -35,7 +37,10 @@ use FoF\Gamification\Notification\VoteBlueprint;
 return [
     (new Extend\Frontend('admin'))
         ->css(__DIR__.'/resources/less/admin/extension.less')
-        ->js(__DIR__.'/js/dist/admin.js'),
+        ->js(__DIR__.'/js/dist/admin.js')
+        ->content(function (Document $document) {
+            $document->payload['fof-gamification.canConvertLikes'] = Likes::exist();
+        }),
     (new Extend\Frontend('forum'))
         ->js(__DIR__.'/js/dist/forum.js')
         ->jsDirectory(__DIR__.'/js/dist/forum')
@@ -78,6 +83,7 @@ return [
         ->listen(Posted::class, Listeners\AddVoteHandler::class)
         ->listen(Deleted::class, Listeners\RemoveVoteHandler::class)
         ->listen(Started::class, Listeners\AddDiscussionVotes::class)
+        ->listen(Reset::class, Listeners\RestoreEnabledTags::class)
         ->listen(Events\UserPointsUpdated::class, Listeners\UpdateAutoAssignedGroups::class)
         ->subscribe(Listeners\QueueJobs::class),
 
@@ -186,7 +192,9 @@ return [
                 ->eagerLoad('discussion.firstPost')
                 ->eagerLoadWhere('discussion.firstPost.actualvotes', function ($query, Context $context) {
                     $query->where('user_id', $context->getActor()->id ?? 0);
-                });
+                })
+                // Serializing a voter reads their groups.
+                ->eagerLoadWhenIncluded(['upvotes' => ['upvotes.groups'], 'downvotes' => ['downvotes.groups']]);
         }),
 
     (new Extend\ApiResource(Resource\ForumResource::class))
@@ -199,7 +207,8 @@ return [
         ->type(VoteBlueprint::class, ['alert']),
 
     (new Extend\ServiceProvider())
-        ->register(Provider\LeaderboardProvider::class),
+        ->register(Provider\LeaderboardProvider::class)
+        ->register(Provider\RecountProvider::class),
 
     (new Extend\Console())
         ->command(Console\ResyncUserVotes::class)

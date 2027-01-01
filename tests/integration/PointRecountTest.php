@@ -13,14 +13,16 @@ namespace FoF\Gamification\Tests\integration;
 
 use Carbon\Carbon;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
+use FoF\Gamification\Console\ResyncDiscussionVotes;
+use FoF\Gamification\Console\ResyncUserVotes;
+use FoF\Gamification\Events\UserPointsUpdated;
 use FoF\Gamification\Jobs\ConvertLikesToUpvotes;
 use FoF\Gamification\Tests\EnhancedTestCase;
+use Illuminate\Contracts\Events\Dispatcher;
 use PHPUnit\Framework\Attributes\Test;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\NullOutput;
 
-/**
- * Votes that come and go without anybody pressing a vote button: the automatic
- * upvote, a deleted post and converted likes.
- */
 class PointRecountTest extends EnhancedTestCase
 {
     use RetrievesAuthorizedUsers;
@@ -33,14 +35,14 @@ class PointRecountTest extends EnhancedTestCase
         $this->prepareGamifiedDiscussion();
     }
 
-    private function reply(int $discussionId = 1): int
+    private function reply(int $actor = 1): int
     {
         return $this->send($this->request('POST', '/api/posts', [
-            'authenticatedAs' => 1,
+            'authenticatedAs' => $actor,
             'json'            => ['data' => [
                 'type'          => 'posts',
                 'attributes'    => ['content' => 'An automatically upvoted reply'],
-                'relationships' => ['discussion' => ['data' => ['type' => 'discussions', 'id' => (string) $discussionId]]],
+                'relationships' => ['discussion' => ['data' => ['type' => 'discussions', 'id' => '1']]],
             ]],
         ]))->getStatusCode();
     }
@@ -67,6 +69,7 @@ class PointRecountTest extends EnhancedTestCase
     public function an_automatic_upvote_counts_straight_away(): void
     {
         $this->setting('fof-gamification.autoUpvotePosts', '1');
+        $this->setting('fof-gamification.firstPostOnly', '0');
 
         $this->assertSame(201, $this->reply());
 
@@ -147,5 +150,101 @@ class PointRecountTest extends EnhancedTestCase
         $this->assertSame(2, (int) $discussion->votes);
         $this->assertGreaterThan(0, (float) $discussion->trending);
         $this->assertEquals(3, $this->database()->table('settings')->where('key', 'fof-gamification.convertedLikes')->value('value'));
+    }
+
+    #[Test]
+    public function replies_are_not_upvoted_while_only_first_posts_have_votes(): void
+    {
+        $this->setting('fof-gamification.autoUpvotePosts', '1');
+
+        $this->assertSame(201, $this->reply());
+
+        $this->assertSame(0, $this->points(1));
+    }
+
+    #[Test]
+    public function members_who_may_not_vote_are_not_upvoted(): void
+    {
+        $this->setting('fof-gamification.autoUpvotePosts', '1');
+        $this->setting('fof-gamification.firstPostOnly', '0');
+        $this->app();
+        $this->database()->table('group_permission')->where('permission', 'discussion.votePosts')->delete();
+
+        $this->assertSame(201, $this->reply(self::VOTER));
+
+        $this->assertSame(0, $this->points(self::VOTER));
+    }
+
+    #[Test]
+    public function downvotes_are_refused_while_only_upvotes_are_allowed(): void
+    {
+        $this->setting('fof-gamification.upVotesOnly', '1');
+
+        $this->assertSame(422, $this->vote(self::VOTER, 'down'));
+        $this->assertSame(200, $this->vote(self::VOTER, 'up'));
+        $this->assertSame(200, $this->vote(self::VOTER, null));
+    }
+
+    #[Test]
+    public function deleting_a_discussion_takes_back_the_points_it_earned(): void
+    {
+        $this->vote(self::VOTER, 'up');
+        $this->assertSame(1, $this->points(self::AUTHOR));
+
+        $response = $this->send($this->request('DELETE', '/api/discussions/1', ['authenticatedAs' => 1]));
+
+        $this->assertSame(204, $response->getStatusCode());
+        $this->assertSame(0, $this->points(self::AUTHOR));
+        $this->assertSame([], $this->rankIds(self::AUTHOR));
+    }
+
+    #[Test]
+    public function deleting_a_voter_takes_back_the_points_they_gave(): void
+    {
+        $this->vote(self::VOTER, 'up');
+
+        $response = $this->send($this->request('DELETE', '/api/users/'.self::VOTER, ['authenticatedAs' => 1]));
+
+        $this->assertSame(204, $response->getStatusCode());
+        $this->assertSame(0, $this->points(self::AUTHOR));
+        $this->assertSame(0, (int) $this->database()->table('discussions')->where('id', 1)->value('votes'));
+    }
+
+    #[Test]
+    public function converting_likes_refreshes_each_author_once(): void
+    {
+        $this->extension('flarum-likes');
+        $this->prepareDatabase([
+            'post_likes' => [
+                ['post_id' => 1, 'user_id' => 1, 'created_at' => Carbon::now()],
+                ['post_id' => 1, 'user_id' => self::VOTER, 'created_at' => Carbon::now()],
+            ],
+        ]);
+
+        $refreshed = 0;
+        $container = $this->app()->getContainer();
+        $container->make(Dispatcher::class)->listen(UserPointsUpdated::class, function () use (&$refreshed) {
+            $refreshed++;
+        });
+        $container->call([new ConvertLikesToUpvotes(), 'handle']);
+
+        $this->assertSame(1, $refreshed);
+    }
+
+    #[Test]
+    public function the_resync_commands_repair_ranks_and_trending_even_when_votes_match(): void
+    {
+        $this->vote(self::VOTER, 'up');
+        $this->database()->table('rank_users')->delete();
+        $this->database()->table('discussions')->update(['trending' => 0]);
+
+        foreach ([ResyncUserVotes::class, ResyncDiscussionVotes::class] as $command) {
+            $command = $this->app()->getContainer()->make($command);
+            $command->setLaravel($this->app()->getContainer());
+            $command->run(new ArrayInput([]), new NullOutput());
+        }
+
+        $this->assertSame([1], $this->rankIds(self::AUTHOR));
+        $this->assertGreaterThan(0, (float) $this->database()->table('discussions')->where('id', 1)->value('trending'));
     }
 }

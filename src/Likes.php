@@ -24,4 +24,12 @@ class Likes extends AbstractModel
      * {@inheritDoc}
      */
     public $incrementing = false;
+
+    /**
+     * The table stays when flarum/likes is disabled, and is never there where it wasn't enabled.
+     */
+    public static function exist(): bool
+    {
+        return static::query()->getConnection()->getSchemaBuilder()->hasTable((new static())->getTable());
+    }
 }

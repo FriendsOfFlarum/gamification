@@ -11,13 +11,15 @@
 
 namespace FoF\Gamification;
 
-use Flarum\Post\Post;
+use Flarum\Discussion\Discussion;
 use Flarum\User\User;
 use FoF\Gamification\Events\UserPointsUpdated;
 use Illuminate\Contracts\Events\Dispatcher;
 
 class Gamification
 {
+    protected const CHUNK_SIZE = 200;
+
     public function __construct(
         protected Dispatcher $events
     ) {
@@ -28,10 +30,8 @@ class Gamification
      *
      * Scores a discussion by vote count decayed against its age, so that a
      * busy old thread does not outrank a lively new one.
-     *
-     * @param \Flarum\Discussion\Discussion $discussion
      */
-    public function calculateTrending(\Flarum\Discussion\Discussion $discussion): void
+    public function calculateTrending(Discussion $discussion): void
     {
         $date = strtotime($discussion->created_at);
 
@@ -66,23 +66,20 @@ class Gamification
         $this->events->dispatch(new UserPointsUpdated($user));
     }
 
-    public function convertLike(int $postId, int $userId): void
+    /**
+     * @param int[] $userIds
+     * @param int[] $discussionIds
+     */
+    public function recount(array $userIds, array $discussionIds): void
     {
-        $user = User::find($userId);
-        $post = Post::find($postId);
-
-        if (!$post || !$post->user || !$user) {
-            return;
+        foreach (array_chunk($userIds, self::CHUNK_SIZE) as $ids) {
+            User::query()->findMany($ids)->each(fn (User $user) => $this->refreshPoints($user));
         }
 
-        $vote = Vote::build($post, $user);
-        $vote->value = 1;
-        $vote->save();
-
-        $this->refreshPoints($post->user);
-
-        if ($post->id === $post->discussion->first_post_id) {
-            Vote::updateDiscussionVotes($post->discussion)->save();
+        foreach (array_chunk($discussionIds, self::CHUNK_SIZE) as $ids) {
+            Discussion::query()->findMany($ids)->each(
+                fn (Discussion $discussion) => $this->calculateTrending(Vote::updateDiscussionVotes($discussion))
+            );
         }
     }
 }

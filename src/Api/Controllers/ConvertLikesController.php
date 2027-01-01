@@ -13,8 +13,10 @@ namespace FoF\Gamification\Api\Controllers;
 
 use Flarum\Http\RequestUtil;
 use Flarum\Settings\SettingsRepositoryInterface;
-use FoF\Gamification\Gamification;
-use FoF\Gamification\Jobs;
+use FoF\Gamification\Events\LikesConversionStarted;
+use FoF\Gamification\Jobs\ConvertLikesToUpvotes;
+use FoF\Gamification\Likes;
+use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Queue\Queue;
 use Laminas\Diactoros\Response\EmptyResponse;
 use Psr\Http\Message\ResponseInterface;
@@ -23,21 +25,25 @@ use Psr\Http\Server\RequestHandlerInterface;
 
 class ConvertLikesController implements RequestHandlerInterface
 {
+    protected const STATUS = 'fof-gamification.convertedLikes';
+
     public function __construct(
         protected SettingsRepositoryInterface $settings,
-        protected Gamification $gamification,
-        protected Queue $queue
+        protected Queue $queue,
+        protected Dispatcher $events
     ) {
     }
 
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
-        RequestUtil::getActor($request)->assertAdmin();
+        $actor = RequestUtil::getActor($request);
+        $actor->assertAdmin();
 
-        if ('POST' === $request->getMethod() && false == $this->settings->get('fof-gamification.convertedLikes')) {
-            $this->queue->push(
-                new Jobs\ConvertLikesToUpvotes()
-            );
+        // Once done the status is the number converted, which may be zero.
+        if ($this->settings->get(self::STATUS) === null && Likes::exist()) {
+            $this->settings->set(self::STATUS, 'converting');
+            $this->events->dispatch(new LikesConversionStarted($actor));
+            $this->queue->push(new ConvertLikesToUpvotes());
         }
 
         return new EmptyResponse();

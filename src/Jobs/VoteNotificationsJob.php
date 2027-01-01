@@ -60,7 +60,7 @@ class VoteNotificationsJob implements ShouldQueue
                 $notif->save();
             }
         } elseif ($user && $user->id !== $voter->id && $this->vote->value !== 0) {
-            if ($user->can('canSeeVoters', $post->discussion)) {
+            if ($post->isVisibleTo($user) && $user->can('canSeeVoters', $post)) {
                 if ($this->vote->value === 1 && $user->can('upvote_notifications', $post->discussion) || $this->vote->value === -1 && $user->can('downvote_notifications', $post->discussion)) {
                     $notifications->sync(
                         new VoteBlueprint($this->vote),

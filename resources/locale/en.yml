@@ -151,11 +151,10 @@ fof-gamification:
         allow_self_votes: Let members vote on their own posts
       convert:
         button: Convert likes to upvotes
-        help: Turns every like from the Likes extension into an upvote, and recalculates trending for every discussion. This can only be done once, and can't be undone.
+        help: Turns every like from the Likes extension into an upvote, and updates points, ranks and trending to match. This can only be done once, and can't be undone.
         converting: Your likes are being converted. This can take a while on a large forum; reload the page later to see the result.
         converted: "{number, plural, one {# like was} other {# likes were}} converted to upvotes."
       ranks:
-        ranks: Ranks
         number_title: How many ranks to show next to a name
         add: Add rank
         delete: "Delete {rank}"
@@ -222,11 +221,12 @@ flarum-audit:
         rank_created: Created rank {rank} at {points} points
         rank_updated: Changed the {key} of rank {rank} from {old_value} to {new_value}
         rank_deleted: Deleted rank {rank}
+        likes_converted: Started converting likes to upvotes
 
 flarum-gdpr:
   lib:
     data:
       gamificationvotes:
-        export_description: The up and down votes the user has cast, and when
+        export_description: The up and down votes the user has cast, and when, and the ranks they have
         anonymize_description: Votes are kept without the user's name, so other users keep their points
         delete_description: Deletes the votes the user has cast, and their ranks

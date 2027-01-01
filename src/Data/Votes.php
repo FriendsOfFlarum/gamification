@@ -12,11 +12,14 @@
 namespace FoF\Gamification\Data;
 
 use Flarum\Gdpr\Data\Type;
+use FoF\Gamification\Jobs\RecountPoints;
+use FoF\Gamification\Rank;
 use FoF\Gamification\Vote;
+use Illuminate\Contracts\Queue\Queue;
 
 /**
  * The votes a member has cast, for flarum/gdpr. Their points and last vote time are columns on
- * `users`, which its own User type exports and clears.
+ * `users`: its own User type exports both.
  */
 class Votes extends Type
 {
@@ -40,11 +43,25 @@ class Votes extends Type
             ->map(fn (Vote $vote): array => [
                 'post_id'  => $vote->post_id,
                 'vote'     => $vote->isUpvote() ? 'up' : 'down',
-                'voted_at' => $vote->created_at?->toAtomString(),
+                // Changing a vote updates it.
+                'voted_at' => ($vote->updated_at ?? $vote->created_at)?->toAtomString(),
             ])
             ->all();
 
-        return $votes ? [['gamification/votes.json' => $this->encodeForExport($votes)]] : null;
+        /** @phpstan-ignore-next-line */
+        $ranks = $this->user->ranks()
+            ->orderBy('points')
+            ->get()
+            ->map(fn (Rank $rank): array => ['name' => $rank->name, 'points' => $rank->points])
+            ->all();
+
+        $files = array_filter(['gamification/votes.json' => $votes, 'gamification/ranks.json' => $ranks]);
+
+        return $files ? array_map(
+            fn (string $name, array $data): array => [$name => $this->encodeForExport($data)],
+            array_keys($files),
+            $files
+        ) : null;
     }
 
     public function anonymize(): void
@@ -54,9 +71,13 @@ class Votes extends Type
 
     public function delete(): void
     {
+        $recount = RecountPoints::forVotesBy($this->user);
+
         // Explicitly, not by the foreign key's cascade: SQLite doesn't always enforce it.
         Vote::query()->where('user_id', $this->user->id)->delete();
 
         $this->user->getConnection()->table('rank_users')->where('user_id', $this->user->id)->delete();
+
+        $recount->queueOn(resolve(Queue::class));
     }
 }

@@ -59,6 +59,9 @@ class AutoAssignUserGroups implements ShouldQueue
          */
         $currentUserGroupIds = $this->user->groups->pluck('id');
 
+        /** @var array<int, bool> $reached by group ID; any one of a group's rules is enough */
+        $reached = [];
+
         foreach ($entries as $entry) {
             $id = (int) Arr::get($entry, 'groupId');
             $min = Arr::get($entry, 'minPoints');
@@ -71,17 +74,24 @@ class AutoAssignUserGroups implements ShouldQueue
                 continue;
             }
 
-            $has = $currentUserGroupIds->contains($id);
             // If an entry has min=null and max=null, it will never match, which is intentional as it allows "deprecating" a group that will be progressively removed
             // Or removed in one go with the console command before deleting the rule entry
-            $shouldHave = !is_null($min) && $this->user->votes >= $min && (is_null($max) || $this->user->votes <= $max);
+            $matches = (!is_null($min) || !is_null($max))
+                && (is_null($min) || $this->user->votes >= $min)
+                && (is_null($max) || $this->user->votes <= $max);
 
-            if ($has !== $shouldHave) {
-                if ($shouldHave) {
-                    $groupsToAdd[] = $id;
-                } else {
-                    $groupsToRemove[] = $id;
-                }
+            $reached[$id] = ($reached[$id] ?? false) || $matches;
+        }
+
+        foreach ($reached as $id => $shouldHave) {
+            if ($currentUserGroupIds->contains($id) === $shouldHave) {
+                continue;
+            }
+
+            if ($shouldHave) {
+                $groupsToAdd[] = $id;
+            } else {
+                $groupsToRemove[] = $id;
             }
         }
 

@@ -30,6 +30,6 @@ class QueueJobs
 
     public function notifications(PostWasVoted $event): void
     {
-        $this->queue->push(new Jobs\VoteNotificationsJob($event->vote));
+        $this->queue->push((new Jobs\VoteNotificationsJob($event->vote))->afterCommit());
     }
 }

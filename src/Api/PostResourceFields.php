@@ -19,9 +19,7 @@ use Flarum\Post\Post;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\User;
 use FoF\Gamification\Events\PostWasVoted;
-use FoF\Gamification\Events\UserPointsUpdated;
 use FoF\Gamification\Gamification;
-use FoF\Gamification\Rank;
 use FoF\Gamification\Vote;
 use Illuminate\Contracts\Events\Dispatcher;
 
@@ -95,7 +93,7 @@ class PostResourceFields
                     return $context->updating()
                         && $context->getActor()->can('vote', $post);
                 })
-                ->in(['up', 'down'])
+                ->in($this->settings->get('fof-gamification.upVotesOnly') ? ['up'] : ['up', 'down'])
                 ->nullable()
                 ->set(function (Post $post, ?string $value, Context $context) {
                     if ($this->settings->get('fof-gamification.rateLimit')) {
@@ -132,10 +130,12 @@ class PostResourceFields
 
         $vote->save();
 
-        $this->updatePoints($post->user, $post);
+        if ($post->user) {
+            $this->gamification->refreshPoints($post->user);
+        }
 
-        if ($voteUser = $vote->post->user) {
-            Rank::syncFor($voteUser);
+        if ($post->id === $post->discussion->first_post_id) {
+            $this->gamification->calculateTrending(Vote::updateDiscussionVotes($post->discussion));
         }
 
         $actor->last_vote_time = Carbon::now();
@@ -144,24 +144,6 @@ class PostResourceFields
         $this->events->dispatch(
             new PostWasVoted($vote)
         );
-    }
-
-    public function updatePoints(?User $user, Post $post): void
-    {
-        if ($user) {
-            $user = Vote::updateUserVotes($user);
-            $user->save();
-
-            $this->events->dispatch(new UserPointsUpdated($user));
-        }
-
-        $discussion = $post->discussion;
-
-        if ($post->id === $discussion->first_post_id) {
-            $this->gamification->calculateTrending(
-                Vote::updateDiscussionVotes($discussion)
-            );
-        }
     }
 
     public function assertNotFlooding(User $actor): void

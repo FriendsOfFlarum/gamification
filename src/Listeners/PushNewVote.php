@@ -11,6 +11,7 @@
 
 namespace FoF\Gamification\Listeners;
 
+use Flarum\User\Guest;
 use FoF\Gamification\Events\PostWasVoted;
 use Pusher\Pusher;
 
@@ -29,6 +30,8 @@ class PushNewVote
 
     public function handle(PostWasVoted $event): void
     {
-        $this->pusher->trigger('public', 'newVote', ['post_id' => $event->vote->post_id]);
+        if ($event->vote->post?->isVisibleTo(new Guest())) {
+            $this->pusher->trigger('public', 'newVote', ['post_id' => $event->vote->post_id]);
+        }
     }
 }

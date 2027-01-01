@@ -98,18 +98,6 @@ class VoteWritePathTest extends EnhancedTestCase
         ]);
     }
 
-    /**
-     * The write path reloads the same user several times within one request —
-     * the vote handler, the points update and the rank sync each work from
-     * their own instance. It is a real inefficiency, measured but deliberately
-     * not fixed here: these tests exist to pin behaviour first, so that the
-     * write path can be optimised against them afterwards.
-     */
-    protected function allowedRepeatedQueries(): array
-    {
-        return ['select * from "users" where "users"."id" = ?'];
-    }
-
     private function vote(int $actor, ?string $value, int $postId = 1): int
     {
         return $this->send(

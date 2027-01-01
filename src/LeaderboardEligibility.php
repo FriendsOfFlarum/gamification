@@ -14,6 +14,7 @@ namespace FoF\Gamification;
 use Carbon\Carbon;
 use Flarum\Extension\ExtensionManager;
 use Flarum\Settings\SettingsRepositoryInterface;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 
@@ -69,6 +70,25 @@ class LeaderboardEligibility
             array_map('trim', preg_split('/\s*,\s*/', trim($setting)) ?: []),
             fn (string $username) => $username !== ''
         ));
+    }
+
+    /**
+     * The members the pre-migration list names, leaving out names nobody has any more.
+     *
+     * @return int[]
+     */
+    public static function legacyExcludedUserIds(ConnectionInterface $connection): array
+    {
+        $names = self::parseLegacyUsernames(
+            $connection->table('settings')->where('key', 'fof-gamification.blockedUsers')->value('value')
+        );
+
+        return $names === [] ? [] : $connection->table('users')
+            ->whereIn('username', $names)
+            ->orderBy('id')
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
     }
 
     /**

@@ -12,7 +12,9 @@
 namespace FoF\Gamification\Listeners;
 
 use Flarum\Post\Event\Posted;
+use Flarum\Post\Post;
 use Flarum\Settings\SettingsRepositoryInterface;
+use Flarum\User\User;
 use FoF\Gamification\Gamification;
 use FoF\Gamification\TagGate;
 use FoF\Gamification\Vote;
@@ -32,7 +34,7 @@ class AddVoteHandler
 
     public function handle(Posted $event): void
     {
-        if (!$this->settings->get('fof-gamification.autoUpvotePosts') || !$event->actor?->exists || !$this->tags->allowsPost($event->post)) {
+        if (!$this->settings->get('fof-gamification.autoUpvotePosts') || !$event->actor?->exists || !$this->mayUpvote($event->actor, $event->post)) {
             return;
         }
 
@@ -43,5 +45,16 @@ class AddVoteHandler
         if ($event->post->user) {
             $this->gamification->refreshPoints($event->post->user);
         }
+    }
+
+    /**
+     * As PostPolicy::vote(), except that it is always the member's own post: whether they may vote
+     * for themselves by hand is a setting of its own.
+     */
+    protected function mayUpvote(User $actor, Post $post): bool
+    {
+        return $this->tags->allowsPost($post)
+            && ($post->number === 1 || !$this->settings->get('fof-gamification.firstPostOnly'))
+            && $actor->can('votePosts', $post->discussion);
     }
 }
