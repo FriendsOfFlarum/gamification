@@ -23,11 +23,7 @@ class UserResourceFields
             Schema\Number::make('points')
                 ->property('votes'),
             Schema\Boolean::make('canHaveVotingNotifications')
-                // Only the forum's own user reads this, to decide whether to
-                // offer the vote notification setting. Serialized for every
-                // user in a listing, it cost a permission lookup per distinct
-                // set of groups among them, and told everyone what each
-                // member is allowed.
+                // Only the signed-in user's own value is read, and it costs a query per distinct set of groups.
                 ->visible(fn (User $user, Context $context) => $context->getActor()->id === $user->id)
                 ->get(fn (User $user) => $user->hasPermission('discussion.upvote_notifications')
                     || $user->hasPermission('discussion.downvote_notifications')),

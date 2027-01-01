@@ -22,14 +22,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 
 /**
- * `canHaveVotingNotifications` decides whether the forum offers the vote
- * notification setting, so only the signed-in user's own value is ever read.
- *
- * It used to be serialized for every user in every response, answered with a
- * permission lookup per distinct set of groups among them. Every author here
- * is in a group of their own, as on a forum that uses many role or badge
- * groups. The other query-count tests put every author in the same groups,
- * which is why the repeated-query detector never saw it.
+ * Every author has a group of their own, as users with the same groups share one permission lookup.
  */
 class VotingNotificationsFieldTest extends EnhancedTestCase
 {
@@ -61,7 +54,6 @@ class VotingNotificationsFieldTest extends EnhancedTestCase
             Group::class       => $groups,
             'group_user'       => $groupUser,
             'group_permission' => [
-                ['group_id' => Group::MEMBER_ID, 'permission' => 'viewUserList'],
                 ['group_id' => 101, 'permission' => 'discussion.upvote_notifications'],
             ],
             Discussion::class => $discussions,
@@ -69,28 +61,34 @@ class VotingNotificationsFieldTest extends EnhancedTestCase
         ]);
     }
 
-    private function queriesFor(string $uri, ?int $actor): int
+    /** @return array{int, array<string, mixed>} the number of queries, and the document */
+    private function measure(string $path, array $query, ?int $actor): array
     {
         $this->database()->enableQueryLog();
         $this->database()->flushQueryLog();
 
-        $response = $this->send($this->request('GET', $uri, $actor ? ['authenticatedAs' => $actor] : []));
+        $response = $this->send(
+            $this->request('GET', $path, $actor ? ['authenticatedAs' => $actor] : [])->withQueryParams($query)
+        );
         $this->assertSame(200, $response->getStatusCode());
-        $this->assertNotEmpty(json_decode((string) $response->getBody(), true)['data']);
 
-        return count($this->database()->getQueryLog());
+        return [count($this->database()->getQueryLog()), json_decode((string) $response->getBody(), true)];
     }
 
     public static function listings(): array
     {
+        $signedIn = ['member' => 2, 'admin' => 1];
+        $everyone = ['guest' => null] + $signedIn;
+        $lists = [
+            'users'       => ['/api/users', [], $signedIn],
+            'posts'       => ['/api/posts', ['sort' => 'createdAt'], $everyone],
+            'discussions' => ['/api/discussions', ['include' => 'firstPost.user'], $everyone],
+        ];
         $cases = [];
 
-        foreach (['users' => '/api/users', 'posts' => '/api/posts?sort=createdAt', 'discussions' => '/api/discussions?include=user,firstPost.user'] as $name => $uri) {
-            foreach (['guest' => null, 'member' => 2, 'admin' => 1] as $who => $actor) {
-                // A guest can't list users.
-                if ($name !== 'users' || $actor !== null) {
-                    $cases["$name as $who"] = [$uri, $actor];
-                }
+        foreach ($lists as $name => [$path, $query, $actors]) {
+            foreach ($actors as $who => $actor) {
+                $cases["$name as $who"] = [$path, $query, $actor];
             }
         }
 
@@ -99,23 +97,33 @@ class VotingNotificationsFieldTest extends EnhancedTestCase
 
     #[Test]
     #[DataProvider('listings')]
-    public function a_listing_costs_the_same_with_one_author_as_with_many(string $uri, ?int $actor)
+    public function a_listing_costs_the_same_with_one_author_as_with_many(string $path, array $query, ?int $actor)
     {
-        // The first request of a test also pays one-off costs, such as loading
-        // the settings, that the second would not. Pay them before measuring,
-        // on a request that serializes no user but the actor: anything
-        // memoised for the listing itself would make the comparison prove
-        // nothing.
-        $this->queriesFor('/api', $actor);
+        // Pays one-off costs, such as loading the settings, without serializing any author.
+        $this->measure('/api', [], $actor);
 
-        $many = $this->queriesFor($uri, $actor);
+        [$many, $body] = $this->measure($path, $query, $actor);
+        $this->assertCount(self::AUTHORS, $this->authorsIn($body));
+        if (isset($query['include'])) {
+            $this->assertContains('posts', array_column($body['included'], 'type'), 'The include was applied');
+        }
 
-        // Down to a single author, with their discussion and post.
         $this->database()->table('posts')->where('user_id', '>', 101)->delete();
         $this->database()->table('discussions')->where('user_id', '>', 101)->delete();
         $this->database()->table('users')->where('id', '>', 101)->delete();
 
-        $this->assertSame($this->queriesFor($uri, $actor), $many);
+        [$one, $body] = $this->measure($path, $query, $actor);
+        $this->assertCount(1, $this->authorsIn($body));
+
+        $this->assertSame($one, $many);
+    }
+
+    private function authorsIn(array $body): array
+    {
+        return array_filter(
+            [...$body['data'], ...($body['included'] ?? [])],
+            fn (array $resource) => $resource['type'] === 'users' && $resource['id'] > 100
+        );
     }
 
     private function attributesOf(int $user, int $actor): array
@@ -128,8 +136,7 @@ class VotingNotificationsFieldTest extends EnhancedTestCase
     #[Test]
     public function a_user_is_told_whether_they_can_have_voting_notifications()
     {
-        // The extension's migration grants both to every member; take that
-        // away so that only author1's own group has it.
+        // The migration grants both to every member.
         $this->database()->table('group_permission')->where('group_id', Group::MEMBER_ID)->whereIn('permission', ['discussion.upvote_notifications', 'discussion.downvote_notifications'])->delete();
 
         $this->assertTrue($this->attributesOf(101, 101)['canHaveVotingNotifications'], 'Granted through their group');
@@ -139,7 +146,6 @@ class VotingNotificationsFieldTest extends EnhancedTestCase
     #[Test]
     public function the_forum_document_carries_it_for_the_signed_in_user()
     {
-        // Where the frontend reads it from: the session user preloaded with the forum.
         $body = json_decode((string) $this->send($this->request('GET', '/api', ['authenticatedAs' => 101]))->getBody(), true);
         $actor = collect($body['included'])->firstWhere(fn ($r) => $r['type'] === 'users' && $r['id'] === '101');
 
