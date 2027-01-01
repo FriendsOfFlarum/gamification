@@ -15,27 +15,32 @@ use Flarum\Api\Context;
 use Flarum\Api\Schema;
 use Flarum\Discussion\Discussion;
 use Flarum\Post\Post;
+use Flarum\User\User;
 use FoF\Gamification\TagGate;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 
 class DiscussionResourceFields
 {
     /**
-     * Per-discussion memo of the resolved first post, keyed by the discussion
-     * instance. Several fields need it and each used to resolve it
-     * independently, so a single discussion cost one query per field on top of
-     * the batched eager load.
-     *
-     * WeakMap's value template is invariant, so it is not annotated with the
-     * narrowed value type; firstPost() declares what comes back out.
+     * The first post of each discussion looked up so far, or false for one without any the actor may see.
      *
      * @var \WeakMap<Discussion, mixed>
      */
     private \WeakMap $firstPosts;
 
+    /**
+     * Discussions whose first post is still to be looked up.
+     *
+     * @var \WeakMap<Discussion, true>
+     */
+    private \WeakMap $pending;
+
     public function __construct(
         protected TagGate $tags
     ) {
         $this->firstPosts = new \WeakMap();
+        $this->pending = new \WeakMap();
     }
 
     /**
@@ -52,80 +57,128 @@ class DiscussionResourceFields
     }
 
     /**
-     * The discussion's first post: the eager-loaded relation where the index
-     * provided one, otherwise a lookup for a discussion whose first_post_id
-     * doesn't resolve (soft-deleted or renumbered posts).
+     * Calls $then with the discussion's first post, if it has one the actor may see.
+     *
+     * One that isn't loaded is deferred. The serializer resolves deferred values one level of includes
+     * at a time, so all the discussions on a level share one lookup.
+     *
+     * @return mixed $then's result, or a Closure the serializer resolves to it
      */
-    private function firstPost(Discussion $discussion): ?Post
+    private function withFirstPost(Discussion $discussion, Context $context, \Closure $then): mixed
     {
         if (!isset($this->firstPosts[$discussion])) {
-            // The index deliberately skips loading first posts for discussions
-            // gamification does not apply to. Without this the fallback below
-            // would read that as a missing first post and fetch one per row,
-            // turning an optimisation into an N+1.
             if (!$this->tags->allows($discussion)) {
-                return $this->firstPosts[$discussion] = null;
+                $this->firstPosts[$discussion] = false;
+            } elseif ($discussion->relationLoaded('firstPost') && $discussion->firstPost) {
+                $this->remember($discussion, $discussion->firstPost);
+            } else {
+                $this->pending[$discussion] = true;
+
+                return function () use ($discussion, $context, $then) {
+                    if (!isset($this->firstPosts[$discussion])) {
+                        $this->resolvePending($context->getActor());
+                    }
+
+                    return $then($this->firstPosts[$discussion] ?: null);
+                };
             }
-
-            $post = $discussion->firstPost ?: $discussion->posts()->where('number', 1)->first();
-
-            // The post policies read $post->discussion, which would otherwise
-            // be lazy-loaded once per discussion in the list — re-fetching the
-            // very row being serialized. We already have it, so hand it over.
-            $post?->setRelation('discussion', $discussion);
-
-            $this->firstPosts[$discussion] = $post;
         }
 
-        return $this->firstPosts[$discussion];
+        return $then($this->firstPosts[$discussion] ?: null);
+    }
+
+    private function remember(Discussion $discussion, Post $post): void
+    {
+        // The post policies read it, which would otherwise query for the discussion being serialized.
+        $post->setRelation('discussion', $discussion);
+
+        $this->firstPosts[$discussion] = $post;
+    }
+
+    /**
+     * The posts found aren't set as the discussions' firstPost relation, which has to keep saying what
+     * first_post_id says.
+     */
+    private function resolvePending(User $actor): void
+    {
+        $discussions = new Collection();
+
+        foreach ($this->pending as $discussion => $_) {
+            $discussions->push($discussion);
+        }
+
+        $this->pending = new \WeakMap();
+
+        $posts = $this->findFirstPosts($discussions, $actor);
+        $byDiscussion = $posts->where('number', 1)->keyBy('discussion_id');
+
+        foreach ($discussions as $discussion) {
+            $this->firstPosts[$discussion] = false;
+
+            if ($post = $posts->get($discussion->first_post_id) ?? $byDiscussion->get($discussion->id)) {
+                $this->remember($discussion, $post);
+            }
+        }
+    }
+
+    /**
+     * By first_post_id, or where that doesn't resolve (an import that never set it, or a post deleted
+     * or renumbered since), by post number. Each comes with the actor's own vote.
+     *
+     * @param Collection<int, Discussion> $discussions
+     *
+     * @return Collection<int, Post> keyed by id
+     */
+    private function findFirstPosts(Collection $discussions, User $actor): Collection
+    {
+        $ids = $discussions->pluck('first_post_id')->filter();
+
+        return Post::query()
+            ->with(['actualvotes' => fn ($query) => $query->where('user_id', $actor->id)])
+            ->whereVisibleTo($actor)
+            ->where(function (Builder $query) use ($discussions, $ids) {
+                $query->where(fn (Builder $query) => $query->whereIn('discussion_id', $discussions->modelKeys())->where('number', 1));
+
+                // Laravel writes an empty list as `0 = 1`, which keeps SQLite from using an index for either side.
+                if ($ids->isNotEmpty()) {
+                    $query->orWhereIn('id', $ids);
+                }
+            })
+            ->get()
+            ->keyBy('id');
     }
 
     public function __invoke(): array
     {
         return [
             Schema\Boolean::make('hasUpvoted')
-                ->visible($hasUpvotedVisible = function (Discussion $discussion, Context $context) {
-                    // Check the actor before touching the database: these
-                    // fields are never sent to a guest, and resolving the
-                    // first post to answer that cost one query per discussion
-                    // in the list for a result that was always false.
-                    if ($context->getActor()->isGuest() || !$context->getActor()->exists) {
-                        return false;
-                    }
-
-                    // Vote state belongs to the same gate as the tally: a
-                    // discussion outside the enabled tags carries none.
-                    if (!$this->tags->allows($discussion)) {
-                        return false;
-                    }
-
-                    return (bool) $this->firstPost($discussion);
-                })
-                ->get(function (Discussion $discussion, Context $context) {
-                    $post = $this->firstPost($discussion);
-
+                ->visible($hasVoteState = fn (Discussion $discussion, Context $context) => !$context->getActor()->isGuest()
+                    && $context->getActor()->exists
+                    && $this->tags->allows($discussion))
+                ->get(fn (Discussion $discussion, Context $context) => $this->withFirstPost(
+                    $discussion,
+                    $context,
                     /** @phpstan-ignore-next-line */
-                    return $post?->actualvotes->firstWhere('user_id', $context->getActor()->id)?->isUpvote() ?? false;
-                }),
+                    fn (?Post $post) => $post?->actualvotes->firstWhere('user_id', $context->getActor()->id)?->isUpvote() ?? false
+                )),
             Schema\Boolean::make('hasDownvoted')
-                ->visible($hasUpvotedVisible)
-                ->get(function (Discussion $discussion, Context $context) {
-                    $post = $this->firstPost($discussion);
-
+                ->visible($hasVoteState)
+                ->get(fn (Discussion $discussion, Context $context) => $this->withFirstPost(
+                    $discussion,
+                    $context,
                     /** @phpstan-ignore-next-line */
-                    return $post?->actualvotes->firstWhere('user_id', $context->getActor()->id)?->isDownvote() ?? false;
-                }),
+                    fn (?Post $post) => $post?->actualvotes->firstWhere('user_id', $context->getActor()->id)?->isDownvote() ?? false
+                )),
             Schema\Number::make('votes')
                 ->visible(fn (Discussion $discussion, Context $context) => $this->seesVotes($discussion, $context))
                 ->get(fn (Discussion $discussion) => $discussion->votes),
             Schema\Boolean::make('seeVotes')
                 ->get(fn (Discussion $discussion, Context $context) => $this->seesVotes($discussion, $context)),
             Schema\Boolean::make('canVote')
-                ->get(function (Discussion $discussion, Context $context) {
-                    $post = $this->firstPost($discussion);
-
-                    return $post && $context->getActor()->can('votePosts', $discussion) && $context->getActor()->can('vote', $post);
-                }),
+                // The discussion first: an actor who can't vote on it, as a guest normally can't, needs no lookup.
+                ->get(fn (Discussion $discussion, Context $context) => $context->getActor()->can('votePosts', $discussion)
+                    ? $this->withFirstPost($discussion, $context, fn (?Post $post) => $post && $context->getActor()->can('vote', $post))
+                    : false),
         ];
     }
 }
