@@ -9,15 +9,11 @@
  * file that was distributed with this source code.
  */
 
-use Flarum\Settings\SettingsRepositoryInterface;
 use Illuminate\Database\Schema\Builder;
 
 return [
     'up' => function (Builder $schema) {
-        /**
-         * @var SettingsRepositoryInterface
-         */
-        $settings = resolve('flarum.settings');
+        $db = $schema->getConnection();
 
         $keys = [
             'convertedLikes',
@@ -33,11 +29,11 @@ return [
         ];
 
         foreach ($keys as $key) {
-            $value = $settings->get($full = "reflar.gamification.$key");
+            $value = $db->table('settings')->where('key', $full = "reflar.gamification.$key")->value('value');
 
             if ($value !== null) {
-                $settings->set("fof-gamification.$key", $value);
-                $settings->delete($full);
+                $db->table('settings')->updateOrInsert(['key' => "fof-gamification.$key"], ['value' => $value]);
+                $db->table('settings')->where('key', $full)->delete();
             }
         }
     },

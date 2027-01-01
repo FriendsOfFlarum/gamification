@@ -18,6 +18,7 @@ use Flarum\Post\Post;
 use Flarum\Tags\Tag;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use Flarum\User\User;
+use FoF\Gamification\EnabledTags;
 use FoF\Gamification\Tests\EnhancedTestCase;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -52,6 +53,7 @@ class VoteWritePathTest extends EnhancedTestCase
             $this->setting($key, $value);
         }
 
+        $this->setting(EnabledTags::SETTING, '["1"]');
         $this->extension('flarum-tags', 'fof-gamification');
 
         $now = Carbon::now()->toDateTimeString();
@@ -96,18 +98,6 @@ class VoteWritePathTest extends EnhancedTestCase
                 ['id' => 2, 'points' => 5, 'name' => 'Pro', 'color' => '#000000'],
             ],
         ]);
-    }
-
-    /**
-     * The write path reloads the same user several times within one request —
-     * the vote handler, the points update and the rank sync each work from
-     * their own instance. It is a real inefficiency, measured but deliberately
-     * not fixed here: these tests exist to pin behaviour first, so that the
-     * write path can be optimised against them afterwards.
-     */
-    protected function allowedRepeatedQueries(): array
-    {
-        return ['select * from "users" where "users"."id" = ?'];
     }
 
     private function vote(int $actor, ?string $value, int $postId = 1): int

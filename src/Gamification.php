@@ -11,18 +11,23 @@
 
 namespace FoF\Gamification;
 
-use Flarum\Post\Post;
+use Flarum\Discussion\Discussion;
+use Flarum\Group\Group;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\User;
+use FoF\Gamification\Events\UserPointsUpdated;
+use FoF\Gamification\Jobs\AutoAssignUserGroups;
+use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Contracts\Queue\Queue;
+use Illuminate\Database\Eloquent\Collection;
 
 class Gamification
 {
-    /**
-     * Sets the maximum number of user exposed through the ranking api.
-     */
-    const MAXIMUM_USER_EXPOSED = 25;
+    public const CHUNK_SIZE = 200;
 
     public function __construct(
+        protected Dispatcher $events,
+        protected Queue $queue,
         protected SettingsRepositoryInterface $settings
     ) {
     }
@@ -32,87 +37,196 @@ class Gamification
      *
      * Scores a discussion by vote count decayed against its age, so that a
      * busy old thread does not outrank a lively new one.
-     *
-     * @param \Flarum\Discussion\Discussion $discussion
      */
-    public function calculateTrending(\Flarum\Discussion\Discussion $discussion): void
+    public function trendingScore(Discussion $discussion): float
     {
-        $date = strtotime($discussion->created_at);
+        $votes = $discussion->votes;
+        $seconds = strtotime($discussion->created_at) - 1134028003;
 
-        $s = $discussion->votes;
+        return round(log10(max(abs($votes), 1)) + (($votes <=> 0) * $seconds) / 45000, 10);
+    }
 
-        $order = log10(max(abs($s), 1));
-
-        if ($s > 0) {
-            $sign = 1;
-        } elseif ($s < 0) {
-            $sign = -1;
-        } else {
-            $sign = 0;
-        }
-
-        $seconds = $date - 1134028003;
-
-        $discussion->trending = round($order + (($sign * $seconds) / 45000), 10);
+    public function calculateTrending(Discussion $discussion): void
+    {
+        $discussion->trending = $this->trendingScore($discussion);
 
         $discussion->save();
     }
 
     /**
-     * @return mixed
+     * Recount a member's points from the votes on their posts, and bring their
+     * ranks and automatically assigned groups in step.
      */
-    public function orderByPoints(int $limit, int $offset)
+    public function refreshPoints(User $user): void
     {
-        $blockedUsers = explode(', ', $this->settings->get('fof-gamification.blockedUsers'));
+        $this->recountUsers(new Collection([$user]));
+    }
 
-        if ($limit > self::MAXIMUM_USER_EXPOSED) {
-            $limit = self::MAXIMUM_USER_EXPOSED;
-        }
-
-        if ($offset >= self::MAXIMUM_USER_EXPOSED) {
-            return [];
-        }
-
-        if (($limit + $offset) > self::MAXIMUM_USER_EXPOSED) {
-            $limit = $limit + $offset - self::MAXIMUM_USER_EXPOSED;
-        }
-
-        $query = User::query()
-            ->whereNotIn('username', $blockedUsers)
-            ->orderBy('votes', 'desc')
-            ->offset($offset)
-            ->take($limit)
-            ->get();
-
-        return $query;
+    public function refreshDiscussion(Discussion $discussion): void
+    {
+        $this->recountDiscussions(new Collection([$discussion]));
     }
 
     /**
-     * @param int $postId
-     * @param int $userId
+     * @param int[] $userIds
+     * @param int[] $discussionIds
      */
-    public function convertLike(int $postId, int $userId): void
+    public function recount(array $userIds, array $discussionIds): void
     {
-        $user = User::find($userId);
-        $post = Post::find($postId);
+        foreach (array_chunk($userIds, self::CHUNK_SIZE) as $ids) {
+            $this->recountUsers(User::query()->findMany($ids));
+        }
 
-        if ($post && $post->user && $user) {
-            Vote::updateUserVotes($post->user)->save();
+        foreach (array_chunk($discussionIds, self::CHUNK_SIZE) as $ids) {
+            $this->recountDiscussions(Discussion::query()->findMany($ids));
+        }
+    }
 
-            if ($post->number === 1) {
-                Vote::updateDiscussionVotes($post->discussion);
+    /**
+     * @param Collection<int, User> $users
+     *
+     * @return int how many had the wrong number of points
+     */
+    public function recountUsers(Collection $users): int
+    {
+        // Locked before counting, so that two recounts at once can't leave a member with the older total.
+        $changed = User::query()->getConnection()->transaction(function () use ($users): Collection {
+            $current = User::query()->whereKey($users->modelKeys())->orderBy('id')->lockForUpdate()->toBase()->pluck('votes', 'id');
+
+            $points = Vote::query()
+                ->join('posts', 'posts.id', '=', 'post_votes.post_id')
+                ->whereIn('posts.user_id', $users->modelKeys())
+                ->groupBy('posts.user_id')
+                ->selectRaw('sum(value) as points')
+                ->addSelect('posts.user_id')
+                ->toBase()
+                ->pluck('points', 'user_id');
+            $changed = new Collection();
+
+            foreach ($users as $user) {
+                $user->votes = (int) ($current[$user->id] ?? 0);
+                $user->syncOriginalAttribute('votes');
+                $user->votes = (int) ($points[$user->id] ?? 0);
+
+                if ($user->isDirty('votes')) {
+                    $changed->push($user);
+                }
+
+                $user->save();
             }
 
-            $vote = Vote::build($post, $user);
-            $vote->value = 1;
-            $vote->save();
+            $this->syncRanks($users);
 
-            $ranks = json_decode($this->settings->get('fof-gamification.ranks'), true);
+            return $changed;
+        });
 
-            if (isset($ranks[$post->user->votes])) {
-                $post->user->rank = $ranks[$post->user->votes];
-                $post->user->save();
+        $this->queueGroupChanges($users);
+
+        foreach ($changed as $user) {
+            $this->events->dispatch(new UserPointsUpdated($user));
+        }
+
+        return $changed->count();
+    }
+
+    /**
+     * Compares everyone, not only those whose points changed: an interrupted recount is run again
+     * after the points were saved.
+     *
+     * @param Collection<int, User> $users
+     */
+    protected function queueGroupChanges(Collection $users): void
+    {
+        $rules = AutoAssignUserGroups::rules($this->settings);
+
+        if ($rules === []) {
+            return;
+        }
+
+        $held = User::query()->getConnection()->table('group_user')
+            ->whereIn('user_id', $users->modelKeys())
+            ->get()
+            ->groupBy('user_id');
+
+        foreach ($users as $user) {
+            $groupIds = $held->get($user->id)?->pluck('group_id') ?? collect();
+
+            if ($groupIds->contains(Group::ADMINISTRATOR_ID)) {
+                continue;
+            }
+
+            foreach (AutoAssignUserGroups::reached($rules, $user->votes) as $groupId => $shouldHave) {
+                if ($groupIds->contains($groupId) !== $shouldHave) {
+                    $this->queue->push((new AutoAssignUserGroups($user))->afterCommit());
+
+                    break;
+                }
             }
         }
+    }
+
+    /**
+     * Give members exactly the ranks their points have reached.
+     *
+     * @param Collection<int, User> $users
+     */
+    protected function syncRanks(Collection $users): void
+    {
+        $assigned = $users->first()?->getConnection()->table('rank_users')->whereIn('user_id', $users->modelKeys());
+
+        if ($assigned === null) {
+            return;
+        }
+
+        $held = (clone $assigned)->get()->groupBy('rank_id');
+        $missing = [];
+
+        foreach (Rank::query()->pluck('points', 'id') as $rankId => $needed) {
+            $holders = $held->get($rankId)?->pluck('user_id')->all() ?? [];
+            $reached = $users->where('votes', '>=', $needed)->modelKeys();
+
+            if ($lost = array_diff($holders, $reached)) {
+                (clone $assigned)->where('rank_id', $rankId)->whereIn('user_id', $lost)->delete();
+            }
+
+            foreach (array_diff($reached, $holders) as $userId) {
+                $missing[] = ['rank_id' => $rankId, 'user_id' => $userId];
+            }
+        }
+
+        if ($missing) {
+            (clone $assigned)->insertOrIgnore($missing);
+        }
+
+        $users->each(fn (User $user) => $user->unsetRelation('ranks'));
+    }
+
+    /**
+     * @param Collection<int, Discussion> $discussions
+     *
+     * @return int how many had the wrong votes or trending
+     */
+    public function recountDiscussions(Collection $discussions): int
+    {
+        $votes = Vote::query()
+            ->whereIn('post_id', $discussions->pluck('first_post_id')->filter())
+            ->groupBy('post_id')
+            ->selectRaw('sum(value) as votes')
+            ->addSelect('post_id')
+            ->toBase()
+            ->pluck('votes', 'post_id');
+        $changed = 0;
+
+        foreach ($discussions as $discussion) {
+            $discussion->votes = (int) ($votes[$discussion->first_post_id] ?? 0);
+
+            // MySQL and MariaDB return six digits of a float column: 16123.4567 comes back as 16123.5.
+            if ($discussion->isDirty('votes') || abs($discussion->trending - $this->trendingScore($discussion)) > 0.1) {
+                $changed++;
+                $this->calculateTrending($discussion);
+            }
+        }
+
+        return $changed;
     }
 }

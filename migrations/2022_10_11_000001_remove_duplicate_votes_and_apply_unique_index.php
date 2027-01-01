@@ -43,6 +43,13 @@ return [
         });
     },
     'down' => function (Builder $schema) {
+        // MySQL and MariaDB won't drop the unique index while the post_id foreign key has no other index to use.
+        if (!$schema->hasIndex('post_votes', ['post_id'])) {
+            $schema->table('post_votes', function (Blueprint $table) {
+                $table->index('post_id');
+            });
+        }
+
         $schema->table('post_votes', function (Blueprint $table) {
             $table->dropUnique(['post_id', 'user_id']);
         });

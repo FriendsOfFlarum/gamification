@@ -31,9 +31,9 @@
         }
     ],
     "require": {
-        "flarum/core": "^2.1.0-beta.1",
+        "flarum/core": "^2.1.1",
         "ext-json": "*",
-        "flarum/tags": "^2.1.0-beta.1"
+        "flarum/tags": "^2.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -44,6 +44,15 @@
         "flarum-extension": {
             "title": "FoF Gamification",
             "category": "feature",
+            "optional-dependencies": [
+                "flarum/audit",
+                "flarum/gdpr",
+                "flarum/likes",
+                "flarum/mcp",
+                "flarum/pusher",
+                "flarum/realtime",
+                "flarum/suspend"
+            ],
             "icon": {
                 "name": "fas fa-thumbs-up",
                 "backgroundColor": "#e74c3c",
@@ -68,7 +77,9 @@
             "@test:integration"
         ],
         "test:unit": "phpunit -c tests/phpunit.unit.xml",
+        "test:unit:filter": "phpunit -c tests/phpunit.unit.xml --filter",
         "test:integration": "phpunit -c tests/phpunit.integration.xml",
+        "test:integration:filter": "phpunit -c tests/phpunit.integration.xml --filter",
         "test:setup": "@php tests/integration/setup.php"
     },
     "scripts-descriptions": {
@@ -76,21 +87,25 @@
         "test": "Runs all tests.",
         "test:unit": "Runs all unit tests.",
         "test:integration": "Runs all integration tests.",
-        "test:setup": "Sets up a database for use with integration tests. Execute this only once."
+        "test:setup": "Sets up a database for use with integration tests. Execute this only once.",
+        "test:unit:filter": "Runs unit tests whose name matches: composer test:unit:filter -- ClassName",
+        "test:integration:filter": "Runs integration tests whose name matches: composer test:integration:filter -- ClassName"
     },
     "require-dev": {
-        "flarum/phpstan": "^2.1.0-beta.1",
-        "flarum/pusher": "^2.1.0-beta.1",
-        "flarum/testing": "^2.1.0-beta.1",
-        "flarum/likes": "^2.1.0-beta.1",
-        "flarum/suspend": "^2.1.0-beta.1",
-        "flarum/gdpr": "^2.1.0-beta.1"
+        "flarum/audit": "^2.1.0",
+        "flarum/gdpr": "^2.1.0",
+        "flarum/likes": "^2.1.0",
+        "flarum/mcp": "^2.1.0",
+        "flarum/phpstan": "^2.1.0",
+        "flarum/realtime": "^2.1.0",
+        "flarum/suspend": "^2.1.0",
+        "flarum/testing": "^2.1.0"
     },
     "autoload-dev": {
         "psr-4": {
             "FoF\\Gamification\\Tests\\": "tests/"
         }
     },
-    "minimum-stability": "beta",
+    "minimum-stability": "dev",
     "prefer-stable": true
 }

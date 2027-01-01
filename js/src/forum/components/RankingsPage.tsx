@@ -10,6 +10,7 @@ import LoadingIndicator from 'flarum/common/components/LoadingIndicator';
 import Select from 'flarum/common/components/Select';
 import Placeholder from 'flarum/common/components/Placeholder';
 import username from 'flarum/common/helpers/username';
+import ItemList from 'flarum/common/utils/ItemList';
 import extractText from 'flarum/common/utils/extractText';
 import type Mithril from 'mithril';
 
@@ -17,6 +18,7 @@ import Icon from 'flarum/common/components/Icon';
 import Tooltip from 'flarum/common/components/Tooltip';
 import RankingImage from './RankingImage';
 import CountUp from './CountUp';
+import type User from 'flarum/common/models/User';
 import type LeaderboardEntry from '../../common/models/LeaderboardEntry';
 
 interface MetricOption {
@@ -33,20 +35,28 @@ interface MetricOption {
  * period being asked for rather than to the person.
  */
 export default class RankingsPage extends Page<IPageAttrs> {
-  private entries: LeaderboardEntry[] = [];
-  private loading = true;
-  private loadingMore = false;
-  private jumping = false;
-  private hasMore = false;
+  protected entries: LeaderboardEntry[] = [];
+  protected limit = 20;
 
-  private metric!: string;
-  private period!: string;
+  /** Not the number of entries: members the viewer may not see are left out of them. */
+  protected offset = 0;
+
+  protected loading = true;
+  protected loadingMore = false;
+  protected jumping = false;
+  protected hasMore = false;
+
+  protected metric!: string;
+  protected period!: string;
 
   /** Where the viewer stands, or null if they are not on the board. */
-  private standing: { position: number; score: number; toNext: number | null } | null = null;
+  protected standing: { position: number; score: number; toNext: number | null } | null = null;
 
   /** People worth calling out beyond the top three. */
-  private highlights: Record<string, { displayName: string; avatarUrl: string | null; slug: string; score?: number; places?: number }> = {};
+  protected highlights: Record<
+    string,
+    { displayName: string; avatarUrl: string | null; slug: string; score?: number; places?: number; days?: number }
+  > = {};
 
   oninit(vnode: Mithril.Vnode<IPageAttrs, this>) {
     super.oninit(vnode);
@@ -64,38 +74,39 @@ export default class RankingsPage extends Page<IPageAttrs> {
       m.route.param('metric') || app.forum.attribute<string>('fof-gamification.defaultLeaderboardMetric') || this.metrics()[0]?.key || 'posts';
     this.period = m.route.param('period') || app.forum.attribute<string>('fof-gamification.defaultLeaderboardPeriod') || 'year';
 
-    this.refresh();
-  }
-
-  private metrics(): MetricOption[] {
-    return app.forum.attribute<MetricOption[]>('fof-gamification.leaderboardMetrics') || [];
-  }
-
-  private periods(): string[] {
-    return app.forum.attribute<string[]>('fof-gamification.leaderboardPeriods') || [];
-  }
-
-  private currentMetric(): MetricOption | undefined {
-    return this.metrics().find((metric) => metric.key === this.metric);
-  }
-
-  private refresh() {
-    this.loading = true;
-    this.entries = [];
-
-    return this.load().then(() => {
+    this.load().then(() => {
       this.loading = false;
       m.redraw();
     });
   }
 
-  private load(offset = 0) {
+  oncreate(vnode: Mithril.VnodeDOM<IPageAttrs, this>) {
+    super.oncreate(vnode);
+
+    app.setTitle(extractText(app.translator.trans('fof-gamification.forum.nav.name')));
+    app.setTitleCount(0);
+  }
+
+  protected metrics(): MetricOption[] {
+    return app.forum.attribute<MetricOption[]>('fof-gamification.leaderboardMetrics') || [];
+  }
+
+  protected periods(): string[] {
+    return app.forum.attribute<string[]>('fof-gamification.leaderboardPeriods') || [];
+  }
+
+  protected currentMetric(): MetricOption | undefined {
+    return this.metrics().find((metric) => metric.key === this.metric);
+  }
+
+  protected load() {
     return app.store
       .find<LeaderboardEntry[]>('leaderboard-entries', {
         filter: { metric: this.metric, period: this.period },
-        page: { offset, limit: 20 },
+        page: { offset: this.offset, limit: this.limit },
       })
       .then((results) => {
+        this.offset += this.limit;
         this.entries.push(...results);
 
         // Trust the API's order rather than re-sorting here: sorting each
@@ -113,16 +124,16 @@ export default class RankingsPage extends Page<IPageAttrs> {
       });
   }
 
-  private loadMore() {
+  protected loadMore() {
     this.loadingMore = true;
 
-    this.load(this.entries.length).then(() => {
+    this.load().then(() => {
       this.loadingMore = false;
       m.redraw();
     });
   }
 
-  private changeMetric(metric: string) {
+  protected changeMetric(metric: string) {
     this.metric = metric;
 
     // A metric that cannot be limited to a period would silently answer with
@@ -135,15 +146,14 @@ export default class RankingsPage extends Page<IPageAttrs> {
     this.updateRoute();
   }
 
-  private changePeriod(period: string) {
+  protected changePeriod(period: string) {
     this.period = period;
     this.updateRoute();
   }
 
-  private updateRoute() {
+  /** The route's key includes its parameters, so this opens a new page, which loads itself. */
+  protected updateRoute() {
     m.route.set(app.route('rankings', { metric: this.metric, period: this.period }), undefined, { replace: true });
-
-    this.refresh();
   }
 
   /**
@@ -153,7 +163,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
    * times to find themselves, which is enough friction that most people will
    * not bother.
    */
-  private async jumpToMe() {
+  protected async jumpToMe() {
     if (!this.standing || this.jumping) return;
 
     this.jumping = true;
@@ -164,8 +174,8 @@ export default class RankingsPage extends Page<IPageAttrs> {
     // before the board can disagree with it — a vote landing in between —
     // and without that guard the loop would keep asking for pages that are
     // not there.
-    while (this.entries.length < this.standing.position && this.hasMore) {
-      await this.load(this.entries.length);
+    while (this.offset < this.standing.position && this.hasMore) {
+      await this.load();
     }
 
     this.jumping = false;
@@ -186,124 +196,115 @@ export default class RankingsPage extends Page<IPageAttrs> {
     });
   }
 
-  private controls(): Mithril.Children {
-    const metricOptions: Record<string, string> = {};
+  protected controlItems(): ItemList<Mithril.Children> {
+    const items = new ItemList<Mithril.Children>();
 
-    this.metrics().forEach((metric) => {
-      metricOptions[metric.key] = app.translator.trans(metric.label) as string;
-    });
-
-    const periodOptions: Record<string, string> = {};
-
-    this.periods().forEach((period) => {
-      periodOptions[period] = app.translator.trans(`fof-gamification.forum.leaderboard.period.${period}`) as string;
-    });
-
-    return (
-      <div className="RankingsPage-controls">
-        <Select
-          className="RankingsPage-metric"
-          options={metricOptions}
-          value={this.metric}
-          onchange={this.changeMetric.bind(this)}
-          aria-label={app.translator.trans('fof-gamification.forum.leaderboard.metric_label')}
-        />
-
-        {this.currentMetric()?.supportsPeriods && (
-          <Select
-            className="RankingsPage-period"
-            options={periodOptions}
-            value={this.period}
-            onchange={this.changePeriod.bind(this)}
-            aria-label={app.translator.trans('fof-gamification.forum.leaderboard.period_label')}
-          />
-        )}
-
-        {/* Only worth offering when the viewer is actually ranked, and only
-            says where they are — the board is not reordered around them. */}
-        {this.standing && (
-          <Button className="Button RankingsPage-jump" icon="fas fa-crosshairs" onclick={this.jumpToMe.bind(this)} loading={this.jumping}>
-            {app.translator.trans('fof-gamification.forum.leaderboard.find_me', {
-              position: this.ordinal(this.standing.position),
-            })}
-          </Button>
-        )}
-      </div>
+    items.add(
+      'metric',
+      <Select
+        className="RankingsPage-metric"
+        options={Object.fromEntries(this.metrics().map(({ key, label }) => [key, extractText(app.translator.trans(label))]))}
+        value={this.metric}
+        onchange={this.changeMetric.bind(this)}
+        aria-label={app.translator.trans('fof-gamification.forum.leaderboard.metric_label')}
+      />,
+      30
     );
+
+    if (this.currentMetric()?.supportsPeriods) {
+      items.add(
+        'period',
+        <Select
+          className="RankingsPage-period"
+          options={Object.fromEntries(
+            this.periods().map((period) => [period, extractText(app.translator.trans(`fof-gamification.lib.leaderboard.period.${period}`))])
+          )}
+          value={this.period}
+          onchange={this.changePeriod.bind(this)}
+          aria-label={app.translator.trans('fof-gamification.forum.leaderboard.period_label')}
+        />,
+        20
+      );
+    }
+
+    if (this.standing) {
+      items.add(
+        'findMe',
+        <Button className="Button RankingsPage-jump" icon="fas fa-crosshairs" onclick={this.jumpToMe.bind(this)} loading={this.jumping}>
+          {app.translator.trans('fof-gamification.forum.leaderboard.find_me', {
+            position: this.ordinal(this.standing.position),
+          })}
+        </Button>,
+        10
+      );
+    }
+
+    return items;
   }
 
-  /**
-   * The awards that stay winnable.
-   *
-   * The podium belongs to whoever has been here longest. These belong to
-   * whoever showed up this week, which is the only part most members can
-   * change — so they are given their own row rather than buried.
-   */
   /**
    * The selected period, phrased to sit inside a sentence.
    *
    * "this month" rather than "This month", because it is read as part of an
    * explanation rather than as the label on a control.
    */
-  private periodName(): string {
+  protected periodName(): string {
     return extractText(app.translator.trans(`fof-gamification.forum.leaderboard.period_phrase.${this.period}`));
   }
 
   /** The window an award is measured against — "last month", not "this month". */
-  private previousPeriodName(): string {
+  protected previousPeriodName(): string {
     return extractText(app.translator.trans(`fof-gamification.forum.leaderboard.period_previous.${this.period}`));
   }
 
   /**
    * The sentence explaining what an award measures.
    */
-  private highlightHelp(key: string): Mithril.Children {
+  protected highlightHelp(key: string): Mithril.Children {
     return app.translator.trans(`fof-gamification.forum.leaderboard.highlight.${key}_help`, {
       period: this.periodName(),
       previous: this.previousPeriodName(),
     });
   }
 
-  private highlightStrip(): Mithril.Children {
-    const cards = [
-      { key: 'climber', icon: 'fas fa-arrow-trend-up', value: (h: any) => `+${h.places}` },
-      {
-        key: 'consistent',
-        icon: 'fas fa-calendar-check',
-        value: (h: any) => app.translator.trans('fof-gamification.forum.leaderboard.highlight.days', { count: h.days }),
-      },
-      { key: 'newcomer', icon: 'fas fa-seedling', value: (h: any) => h.score?.toLocaleString() },
-    ].filter((card) => this.highlights[card.key]);
+  protected highlightItems(): ItemList<Mithril.Children> {
+    const items = new ItemList<Mithril.Children>();
+    const { climber, consistent, newcomer } = this.highlights;
 
-    if (!cards.length) return null;
+    if (climber) {
+      items.add('climber', this.highlight('climber', 'fas fa-arrow-trend-up', `+${climber.places}`), 30);
+    }
+
+    if (consistent) {
+      const days = app.translator.trans('fof-gamification.forum.leaderboard.highlight.days', { count: consistent.days });
+
+      items.add('consistent', this.highlight('consistent', 'fas fa-calendar-check', days), 20);
+    }
+
+    if (newcomer) {
+      items.add('newcomer', this.highlight('newcomer', 'fas fa-seedling', newcomer.score?.toLocaleString()), 10);
+    }
+
+    return items;
+  }
+
+  protected highlight(key: string, icon: string, value: Mithril.Children): Mithril.Children {
+    const { slug, displayName } = this.highlights[key];
 
     return (
-      <ul className="RankingsPage-highlights">
-        {cards.map((card) => {
-          const highlight = this.highlights[card.key];
+      <li className={`RankingsPage-highlight RankingsPage-highlight--${key}`}>
+        <Icon name={icon} className="RankingsPage-highlightIcon" />
 
-          return (
-            <li className={`RankingsPage-highlight RankingsPage-highlight--${card.key}`} key={card.key}>
-              <Icon name={card.icon} className="RankingsPage-highlightIcon" />
+        <span className="RankingsPage-highlightBody">
+          <span className="RankingsPage-highlightLabel">{app.translator.trans(`fof-gamification.forum.leaderboard.highlight.${key}`)}</span>
+          <Link href={app.route('user', { username: slug })} className="RankingsPage-highlightName">
+            {displayName}
+          </Link>
+          <span className="RankingsPage-highlightHelp">{this.highlightHelp(key)}</span>
+        </span>
 
-              <span className="RankingsPage-highlightBody">
-                <span className="RankingsPage-highlightLabel">
-                  {app.translator.trans(`fof-gamification.forum.leaderboard.highlight.${card.key}`)}
-                </span>
-                <Link href={app.route('user', { username: highlight.slug })} className="RankingsPage-highlightName">
-                  {highlight.displayName}
-                </Link>
-                {/* A label and a number assume the reader knows the rule.
-                    Each award measures something different, over the period
-                    currently selected, so both are spelled out. */}
-                <span className="RankingsPage-highlightHelp">{this.highlightHelp(card.key)}</span>
-              </span>
-
-              <span className="RankingsPage-highlightValue">{card.value(highlight)}</span>
-            </li>
-          );
-        })}
-      </ul>
+        <span className="RankingsPage-highlightValue">{value}</span>
+      </li>
     );
   }
 
@@ -319,8 +320,8 @@ export default class RankingsPage extends Page<IPageAttrs> {
    * The floor keeps the last place a bar rather than a sliver, so it still
    * reads as a row with a value.
    */
-  private barWidth(entry: LeaderboardEntry): number {
-    const listed = this.entries.slice(3).map((e) => e.score());
+  protected barWidth(entry: LeaderboardEntry): number {
+    const listed = this.listed().map((e) => e.score());
 
     if (!listed.length) return 100;
 
@@ -343,8 +344,8 @@ export default class RankingsPage extends Page<IPageAttrs> {
    * on a wide screen; the ordering is CSS, so they stack 1-2-3 when the row
    * will not fit.
    */
-  private podium(): Mithril.Children {
-    const top = this.entries.slice(0, 3);
+  protected podium(): Mithril.Children {
+    const top = this.entries.filter((entry) => entry.position() <= 3);
 
     if (!top.length) return null;
 
@@ -357,7 +358,11 @@ export default class RankingsPage extends Page<IPageAttrs> {
           if (!user) return null;
 
           return (
-            <li className={`RankingsPage-podiumPlace RankingsPage-podiumPlace--${position}`} key={entry.id()}>
+            <li
+              className={`RankingsPage-podiumPlace RankingsPage-podiumPlace--${position}`}
+              key={entry.id()}
+              id={this.isViewer(user) ? 'RankingsPage-me' : undefined}
+            >
               <Link href={app.route.user(user)} className="RankingsPage-podiumLink">
                 <span className="RankingsPage-podiumMedal">
                   <RankingImage place={position} />
@@ -383,7 +388,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
    * an achievement whoever is top, so it is worth more encouragement than the
    * position itself.
    */
-  private movement(entry: LeaderboardEntry): Mithril.Children {
+  protected movement(entry: LeaderboardEntry): Mithril.Children {
     const raw = entry.movement();
 
     if (!raw) return null;
@@ -422,18 +427,23 @@ export default class RankingsPage extends Page<IPageAttrs> {
     );
   }
 
-  /**
-   * Everybody from fourth down.
-   */
-  private rows(): Mithril.Children {
-    return this.entries.slice(3).map((entry) => {
+  /** Everybody from fourth down. By position, as members the viewer may not see are missing. */
+  protected listed(): LeaderboardEntry[] {
+    return this.entries.filter((entry) => entry.position() > 3);
+  }
+
+  protected isViewer(user: User): boolean {
+    return user.id() === app.session.user?.id();
+  }
+
+  protected rows(): Mithril.Children {
+    return this.listed().map((entry) => {
       const user = entry.user();
       const position = entry.position();
 
       if (!user) return null;
 
-      const viewer = app.session.user;
-      const isViewer = Boolean(viewer) && user.id() === viewer!.id();
+      const isViewer = this.isViewer(user);
 
       return (
         <tr
@@ -486,7 +496,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
    * English suffixes being appended to numbers in languages that do not use
    * them.
    */
-  private ordinal(position: number): Mithril.Children {
+  protected ordinal(position: number): Mithril.Children {
     const locale = app.data.locale || 'en';
 
     try {
@@ -503,21 +513,23 @@ export default class RankingsPage extends Page<IPageAttrs> {
   }
 
   view() {
+    const highlights = this.highlightItems();
+
     return (
       <PageStructure className="RankingsPage" hero={() => IndexPage.prototype.hero()} sidebar={() => <IndexSidebar />}>
-        {this.controls()}
+        <div className="RankingsPage-controls">{this.controlItems().toArray()}</div>
 
         {this.loading ? (
           <LoadingIndicator />
-        ) : this.entries.length === 0 ? (
+        ) : this.entries.length === 0 && !this.hasMore ? (
           <Placeholder text={app.translator.trans('fof-gamification.forum.leaderboard.empty')} />
         ) : (
           <>
             {this.podium()}
 
-            {this.highlightStrip()}
+            {!highlights.isEmpty() && <ul className="RankingsPage-highlights">{highlights.toArray()}</ul>}
 
-            {this.entries.length > 3 && (
+            {this.listed().length > 0 && (
               <table className="rankings">
                 <thead>
                   <tr>
