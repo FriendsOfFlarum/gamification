@@ -4,10 +4,12 @@ import PostUser from 'flarum/forum/components/PostUser';
 import UserCard from 'flarum/forum/components/UserCard';
 import rankLabel from '../common/helpers/rankLabel';
 import Icon from 'flarum/common/components/Icon';
+import type Mithril from 'mithril';
+import type Rank from '../common/models/Rank';
 
 export default function () {
-  const matchClass = (className) => {
-    return (node) => node && node.attrs && node.attrs.className && String(node.attrs.className).split(' ').includes(className);
+  const matchClass = (className: string) => {
+    return (node: any) => node && node.attrs && node.attrs.className && String(node.attrs.className).split(' ').includes(className);
   };
 
   extend(UserCard.prototype, 'infoItems', function (items) {
@@ -25,20 +27,17 @@ export default function () {
     );
   });
 
-  // Ranks join the user's badges. Core builds those in UserCard's contentItems
-  // (inside UserCard-content), so a list added to the vnode beside them sat
-  // between the avatar and the content and broke the card's layout.
   extend(UserCard.prototype, 'contentItems', function (items) {
     const user = this.attrs.user;
-    const amt = app.forum.attribute('fof-gamification.rankAmt') ?? user.ranks().length;
+    const amt = app.forum.attribute<number | null>('fof-gamification.rankAmt') ?? user.ranks().length;
 
     if (!user.ranks()) return;
 
     const ranks = user
       .ranks()
       .reverse()
-      .filter((rank, i) => !amt || i < amt)
-      .map((rank) => (
+      .filter((_: Rank, i: number) => !amt || i < amt)
+      .map((rank: Rank) => (
         <li className="User-Rank" key={`rank-${rank.id()}`}>
           {rankLabel(rank)}
         </li>
@@ -47,13 +46,13 @@ export default function () {
     if (!ranks.length) return;
 
     if (items.has('badges')) {
-      items.get('badges').children.push(...ranks);
+      (items.get('badges') as Mithril.VnodeDOM & { children: Mithril.Children[] }).children.push(...ranks);
     } else {
       items.add('badges', <ul className="UserCard-badges badges">{ranks}</ul>, 90);
     }
   });
 
-  extend(PostUser.prototype, 'view', function (vnode) {
+  extend(PostUser.prototype, 'view', function (this: PostUser, vnode: any) {
     const post = this.attrs.post;
     const user = post.user();
 
@@ -62,7 +61,7 @@ export default function () {
     }
 
     const header_node = vnode.children.find(matchClass('PostUser-name'));
-    const amt = app.forum.attribute('fof-gamification.rankAmt') ?? user.ranks().length;
+    const amt = app.forum.attribute<number | null>('fof-gamification.rankAmt') ?? user.ranks().length;
 
     if (!user.ranks()) return;
 
@@ -76,7 +75,7 @@ export default function () {
             return <span className="Post-Rank">{rankLabel(rank)}</span>;
           })
       )
-      .filter(function (el) {
+      .filter(function (el: any) {
         return el.tag !== undefined;
       });
   });
