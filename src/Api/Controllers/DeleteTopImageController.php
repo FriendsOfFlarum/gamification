@@ -14,17 +14,14 @@ namespace FoF\Gamification\Api\Controllers;
 use Flarum\Api\Controller\AbstractDeleteController;
 use Flarum\Http\RequestUtil;
 use Flarum\Settings\SettingsRepositoryInterface;
-use Illuminate\Contracts\Filesystem\Cloud;
 use Illuminate\Contracts\Filesystem\Factory;
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Arr;
 use Psr\Http\Message\ServerRequestInterface;
 
 class DeleteTopImageController extends AbstractDeleteController
 {
-    /**
-     * @var Cloud
-     */
-    protected $uploadDir;
+    protected Filesystem $uploadDir;
 
     public function __construct(
         protected SettingsRepositoryInterface $settings,
@@ -41,9 +38,9 @@ class DeleteTopImageController extends AbstractDeleteController
 
         $path = $this->settings->get($key = "fof-gamification.topimage{$id}_path");
 
-        $this->settings->set($key, null);
+        $this->settings->delete($key);
 
-        if ($this->uploadDir->exists($path)) {
+        if ($path && $this->uploadDir->exists($path)) {
             $this->uploadDir->delete($path);
         }
     }

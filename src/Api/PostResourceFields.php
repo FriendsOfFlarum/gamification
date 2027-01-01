@@ -19,13 +19,9 @@ use Flarum\Post\Post;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\User;
 use FoF\Gamification\Events\PostWasVoted;
-use FoF\Gamification\Events\UserPointsUpdated;
 use FoF\Gamification\Gamification;
-use FoF\Gamification\Rank;
 use FoF\Gamification\Vote;
-use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
-use Pusher\Pusher;
 
 class PostResourceFields
 {
@@ -33,7 +29,6 @@ class PostResourceFields
         protected SettingsRepositoryInterface $settings,
         protected Gamification $gamification,
         protected Dispatcher $events,
-        protected Container $container,
     ) {
     }
 
@@ -93,11 +88,12 @@ class PostResourceFields
 
             Schema\Str::make('vote')
                 ->hidden()
+                ->description('Set to "up" or "down" to vote on the post as yourself, or null to take your vote back.')
                 ->writable(function (Post $post, Context $context) {
                     return $context->updating()
                         && $context->getActor()->can('vote', $post);
                 })
-                ->in(['up', 'down'])
+                ->in($this->settings->get('fof-gamification.upVotesOnly') ? ['up'] : ['up', 'down'])
                 ->nullable()
                 ->set(function (Post $post, ?string $value, Context $context) {
                     if ($this->settings->get('fof-gamification.rateLimit')) {
@@ -134,14 +130,12 @@ class PostResourceFields
 
         $vote->save();
 
-        $this->pushNewVote($vote);
+        if ($post->user) {
+            $this->gamification->refreshPoints($post->user);
+        }
 
-        $this->updatePoints($post->user, $post);
-
-        if ($voteUser = $vote->post->user) {
-            $ranks = Rank::where('points', '<=', $voteUser->votes)->pluck('id');
-
-            $voteUser->ranks()->sync($ranks);
+        if ($post->id === $post->discussion->first_post_id) {
+            $this->gamification->refreshDiscussion($post->discussion);
         }
 
         $actor->last_vote_time = Carbon::now();
@@ -150,35 +144,6 @@ class PostResourceFields
         $this->events->dispatch(
             new PostWasVoted($vote)
         );
-    }
-
-    public function updatePoints(?User $user, Post $post): void
-    {
-        if ($user) {
-            $user = Vote::updateUserVotes($user);
-            $user->save();
-
-            $this->events->dispatch(new UserPointsUpdated($user));
-        }
-
-        $discussion = $post->discussion;
-
-        if ($post->id === $discussion->first_post_id) {
-            $this->gamification->calculateTrending(
-                Vote::updateDiscussionVotes($discussion)
-            );
-        }
-    }
-
-    public function pushNewVote(Vote $vote): void
-    {
-        if ($this->container->bound(Pusher::class)) {
-            $this->container->make(Pusher::class)->trigger('public', 'newVote', [
-                'post_id' => $vote->post->id,
-                'user_id' => $vote->user->id,
-                'votes'   => $vote->post->votes()->sum('value'),
-            ]);
-        }
     }
 
     public function assertNotFlooding(User $actor): void

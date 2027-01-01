@@ -12,17 +12,17 @@
 namespace FoF\Gamification;
 
 use Flarum\Database\AbstractModel;
-use Flarum\Discussion\Discussion;
 use Flarum\Post\Post;
 use Flarum\User\User;
 
 /**
- * @property int  $id
- * @property int  $user_id
- * @property int  $post_id
- * @property int  $value
- * @property Post $post
- * @property User $user
+ * @property int                 $id
+ * @property int                 $user_id
+ * @property int                 $post_id
+ * @property int                 $value
+ * @property \Carbon\Carbon|null $created_at
+ * @property Post|null           $post
+ * @property User|null           $user
  */
 class Vote extends AbstractModel
 {
@@ -52,36 +52,6 @@ class Vote extends AbstractModel
             'post_id' => $post->id,
             'user_id' => $user->id,
         ]);
-    }
-
-    public static function calculate(array|\Illuminate\Database\Eloquent\Builder $paramsOrQuery): int
-    {
-        $query = $paramsOrQuery;
-
-        if (is_array($paramsOrQuery)) {
-            $query = self::query()
-                ->where($paramsOrQuery);
-        }
-
-        return $query->sum('value');
-    }
-
-    public static function updateUserVotes(User $user): User
-    {
-        $user->votes = self::calculate(
-            self::query()
-                ->join('posts', 'posts.id', '=', 'post_votes.post_id')
-                ->where('posts.user_id', $user->id)
-        );
-
-        return $user;
-    }
-
-    public static function updateDiscussionVotes(Discussion $discussion): Discussion
-    {
-        $discussion->votes = self::calculate(['post_id' => $discussion->first_post_id]);
-
-        return $discussion;
     }
 
     public function isUpvote(): bool

@@ -5,6 +5,7 @@ import addVoteButtons from './addVoteButtons';
 import addUpvotesToDiscussion from './addUpvotesToDiscussion';
 import addUserInfo from './addUserInfo';
 import addPusher from './addPusher';
+import extendRealtime from './extendRealtime';
 import addAlternateLayout from './addAlternateLayout';
 import addVotesSort from './addVotesSort';
 import useAlternatePostVoteLayout from './useAlternatePostVoteLayout';
@@ -20,7 +21,6 @@ app.initializers.add('fof-gamification', () => {
   addVotesSort();
   addUserInfo();
   addUpvotesToDiscussion();
-  addPusher();
   addNotifications();
   addVotersToDiscussionPageSideBar();
   addUpvoteTabToUserProfile();
@@ -28,4 +28,12 @@ app.initializers.add('fof-gamification', () => {
   addAlternateLayout();
 
   useAlternatePostVoteLayout();
+
+  if ('flarum-pusher' in flarum.extensions) {
+    addPusher();
+  }
+
+  if ('flarum-realtime' in flarum.extensions) {
+    extendRealtime();
+  }
 });

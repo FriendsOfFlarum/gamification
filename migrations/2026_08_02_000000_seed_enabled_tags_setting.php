@@ -31,17 +31,11 @@ return [
         // and this one reads the tags table. Without flarum/tags there is
         // nothing to seed from — and nothing to gate, since a forum with no
         // tags has no per-tag distinction to make.
-        if (!$schema->hasTable('tags')) {
-            return;
+        $value = EnabledTags::initialValue($schema);
+
+        if ($value !== null) {
+            $connection->table('settings')->insert(['key' => EnabledTags::SETTING, 'value' => $value]);
         }
-
-        $permissions = $connection->table('group_permission')->pluck('permission')->all();
-        $tagIds = $connection->table('tags')->pluck('id')->map(fn ($id) => (int) $id)->all();
-
-        $connection->table('settings')->insert([
-            'key'   => EnabledTags::SETTING,
-            'value' => json_encode(EnabledTags::seedFromPermissions($permissions, $tagIds)),
-        ]);
     },
     'down' => function (Builder $schema) {
         $schema->getConnection()->table('settings')

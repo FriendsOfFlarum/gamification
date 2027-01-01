@@ -27,6 +27,9 @@ class AutoAssignUserGroups implements ShouldQueue
 {
     use Queueable;
     use SerializesModels;
+
+    public bool $deleteWhenMissingModels = true;
+
     public int $statsAdded = 0;
     public int $statsRemoved = 0;
 
@@ -35,34 +38,26 @@ class AutoAssignUserGroups implements ShouldQueue
     ) {
     }
 
-    public function handle(SettingsRepositoryInterface $settings, Dispatcher $dispatcher): void
+    /**
+     * @return array<int, array{groupId?: int, minPoints?: int|null, maxPoints?: int|null}>
+     */
+    public static function rules(SettingsRepositoryInterface $settings): array
     {
-        if ($this->user->isAdmin()) {
-            return;
-        }
+        return json_decode($settings->get('fof-gamification.autoAssignedGroups') ?: '[]', true) ?: [];
+    }
 
-        $autoAssignGroups = $settings->get('fof-gamification.autoAssignGroups');
+    /**
+     * Any one of a group's rules is enough.
+     *
+     * @param array<int, array{groupId?: int, minPoints?: int|null, maxPoints?: int|null}> $rules
+     *
+     * @return array<int, bool> by group ID, whether a member with these points belongs to it
+     */
+    public static function reached(array $rules, int $points): array
+    {
+        $reached = [];
 
-        if (empty($autoAssignGroups)) {
-            return;
-        }
-
-        $entries = json_decode($autoAssignGroups, true);
-
-        // If there are no entries, or if the subject user is an admin, we can skip this job
-        if (empty($entries)) {
-            return;
-        }
-
-        $groupsToAdd = [];
-        $groupsToRemove = [];
-
-        /**
-         * @var Collection $currentUserGroupIds
-         */
-        $currentUserGroupIds = $this->user->groups->pluck('id');
-
-        foreach ($entries as $entry) {
+        foreach ($rules as $entry) {
             $id = (int) Arr::get($entry, 'groupId');
             $min = Arr::get($entry, 'minPoints');
             $max = Arr::get($entry, 'maxPoints');
@@ -74,41 +69,97 @@ class AutoAssignUserGroups implements ShouldQueue
                 continue;
             }
 
-            $has = $currentUserGroupIds->contains($id);
             // If an entry has min=null and max=null, it will never match, which is intentional as it allows "deprecating" a group that will be progressively removed
             // Or removed in one go with the console command before deleting the rule entry
-            $shouldHave = !is_null($min) && $this->user->votes >= $min && (is_null($max) || $this->user->votes <= $max);
+            $matches = (!is_null($min) || !is_null($max))
+                && (is_null($min) || $points >= $min)
+                && (is_null($max) || $points <= $max);
 
-            if ($has !== $shouldHave) {
-                if ($shouldHave) {
-                    $groupsToAdd[] = $id;
-                } else {
-                    $groupsToRemove[] = $id;
-                }
-            }
+            $reached[$id] = ($reached[$id] ?? false) || $matches;
         }
 
-        $this->statsAdded = count($groupsToAdd);
-        $this->statsRemoved = count($groupsToRemove);
+        return $reached;
+    }
 
-        if ($this->statsAdded + $this->statsRemoved > 0) {
-            $oldGroups = $this->user->groups->all();
+    public function handle(SettingsRepositoryInterface $settings, Dispatcher $dispatcher): void
+    {
+        $entries = self::rules($settings);
 
-            if ($this->statsAdded > 0) {
-                $this->user->groups()->attach($groupsToAdd);
+        if ($entries === []) {
+            return;
+        }
+
+        // Locked, so that two workers can't each decide from points the other has since replaced.
+        $oldGroups = $this->user->getConnection()->transaction(function () use ($entries) {
+            $user = User::query()->lockForUpdate()->find($this->user->id);
+
+            if (!$user || $user->isAdmin()) {
+                return null;
             }
 
-            if ($this->statsRemoved > 0) {
-                $this->user->groups()->detach($groupsToRemove);
-            }
+            $this->user = $user;
 
-            // Same as in EditUserHandler. Avoids any issue with extensions using the old relation data that was previously loaded
-            $this->user->unsetRelation('groups');
+            return $this->assign($entries);
+        });
 
+        if ($oldGroups !== null) {
             // Must trigger both our custom event and Flarum original event
             // because event listeners don't automatically receive our custom event even if it extends the original
             $dispatcher->dispatch(new GroupsAutomaticallyChanged($this->user, $oldGroups));
             $dispatcher->dispatch(new GroupsChanged($this->user, $oldGroups));
         }
+    }
+
+    /**
+     * @param array<int, array{groupId?: int, minPoints?: int|null, maxPoints?: int|null}> $entries
+     *
+     * @return Group[]|null the groups before, if they changed
+     */
+    protected function assign(array $entries): ?array
+    {
+        $groupsToAdd = [];
+        $groupsToRemove = [];
+
+        /**
+         * @var Collection $currentUserGroupIds
+         */
+        $currentUserGroupIds = $this->user->groups->pluck('id');
+
+        foreach (self::reached($entries, $this->user->votes) as $id => $shouldHave) {
+            if ($currentUserGroupIds->contains($id) === $shouldHave) {
+                continue;
+            }
+
+            if ($shouldHave) {
+                $groupsToAdd[] = $id;
+            } else {
+                $groupsToRemove[] = $id;
+            }
+        }
+
+        if ($groupsToAdd) {
+            // A rule outlives its group when the group is deleted.
+            $groupsToAdd = Group::query()->whereKey($groupsToAdd)->pluck('id')->all();
+        }
+
+        $this->statsAdded = count($groupsToAdd);
+        $this->statsRemoved = count($groupsToRemove);
+
+        if ($this->statsAdded + $this->statsRemoved === 0) {
+            return null;
+        }
+
+        $oldGroups = $this->user->groups->all();
+
+        $this->user->groups()->syncWithoutDetaching($groupsToAdd);
+
+        if ($groupsToRemove) {
+            $this->user->groups()->detach($groupsToRemove);
+        }
+
+        // The listeners must see the new groups.
+        $this->user->unsetRelation('groups');
+
+        return $oldGroups;
     }
 }

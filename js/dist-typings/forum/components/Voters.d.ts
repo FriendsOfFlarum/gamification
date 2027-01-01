@@ -9,6 +9,8 @@ export default class Voters extends Component<VotersAttrs> {
     subtreeRetainer: SubtreeRetainer;
     lastRenderVotes: number;
     loading: boolean;
+    /** Several votes may arrive at once. */
+    protected reload: any;
     oninit(vnode: Mithril.Vnode): void;
     onbeforeupdate(vnode: Mithril.Vnode): boolean;
     onupdate(): void;

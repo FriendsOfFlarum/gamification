@@ -4,14 +4,14 @@
 
 @media (min-width: 768px) {
   .DiscussionListItem-info .item-discussion-votes + .item-tags {
-    right: 122px !important;
+    inset-inline-end: 122px !important;
   }
 }
 
 .item-discussion-votes {
-  margin-left: 5px;
+  margin-inline-start: 5px;
   position: absolute;
-  right: 80px;
+  inset-inline-end: 80px;
   top: 15px;
   max-width: 150px;
   white-space: nowrap;
@@ -22,22 +22,27 @@
     #000 140px,
     rgba(0, 0, 0, 0) 150px
   );
+
+  &:dir(rtl) {
+    -webkit-mask-image: linear-gradient(to left, #000 140px, rgba(0, 0, 0, 0) 150px);
+  }
+
   font-size: 14px;
   line-height: 1;
   color: var(--muted-color);
 
   .icon {
-    margin-right: 8px;
+    margin-inline-end: 8px;
   }
 
   @media @phone {
-    right: 50px;
+    inset-inline-end: 50px;
   }
 }
 
 @media @phone {
   .DiscussionListItem--withVotes .DiscussionListItem-title {
-    padding-right: 48px;
+    padding-inline-end: 48px;
   }
 }
 
@@ -62,21 +67,26 @@
   .Avatar {
     .Avatar--size(32px);
     vertical-align: middle;
-    margin-right: 5px;
+    margin-inline-end: 5px;
   }
 }
 
 .CommentPost-votes {
+  display: inline-flex;
+  align-items: center;
+  // The height of the post's other action buttons.
+  min-height: 36px;
+
   .Post-points {
     background-color: transparent;
     border: none;
-    margin-right: 0.5em;
+    margin-block: 0;
   }
 
   .Post-vote {
     background-color: transparent;
     border: none;
-    margin: 8px 0 0;
+    margin: 0;
     color: var(--text-color);
     cursor: pointer;
 
@@ -102,13 +112,13 @@
 .Post-Rank {
   color: gray;
   font-size: 10px;
-  margin-left: 10px;
+  margin-inline-start: 10px;
 }
 
 .User-Rank {
   color: gray;
   font-size: 11px;
-  margin-left: 11px;
+  margin-inline-start: 11px;
 }
 
 .ranking-1,
@@ -262,7 +272,7 @@
     padding: 12px 16px;
     border-radius: var(--border-radius);
     background: var(--control-bg);
-    border-left: 3px solid var(--highlight, var(--primary-color));
+    border-inline-start: 3px solid var(--highlight, var(--primary-color));
   }
 
   &-highlight--climber {
@@ -329,6 +339,7 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
+    max-width: 100%;
   }
 
   &-username {
@@ -346,12 +357,16 @@
     display: block;
     height: 8px;
     border-radius: 4px;
-    background: linear-gradient(90deg, var(--primary-color), var(--medal, var(--primary-color)));
+    background: var(--primary-color);
     opacity: 0.7;
     // Grows to its width on first paint, so the board arrives rather than
     // simply being there.
     animation: RankingsPage-grow 0.5s ease-out both;
     transform-origin: left center;
+
+    &:dir(rtl) {
+      transform-origin: right center;
+    }
   }
 
   // The viewer's own row. Previously a slightly lighter background, which
@@ -372,7 +387,7 @@
       &::before {
         content: '';
         position: absolute;
-        left: 0;
+        inset-inline-start: 0;
         top: 0;
         bottom: 0;
         width: 3px;
@@ -542,7 +557,7 @@
   border-collapse: collapse;
 
   th {
-    text-align: left;
+    text-align: start;
     padding: 8px;
     border-bottom: 1px solid var(--control-bg);
     font-weight: bold;
@@ -598,13 +613,12 @@
   // is the whole point of it — rather than the gap between name and score.
   &-bar {
     width: auto;
-    padding-left: 24px;
-    padding-right: 24px;
+    padding-inline: 24px;
   }
 
   &-score {
     width: 4.5em;
-    text-align: right;
+    text-align: end;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
     font-weight: bold;
@@ -646,6 +660,23 @@
     &-place {
       width: 3em;
     }
+
+    // Takes what the other columns leave, and no more, so that a long name
+    // is cut short rather than pushing the score off the screen.
+    &-user {
+      width: 100%;
+      max-width: 0;
+    }
+
+    &-score {
+      width: auto;
+    }
+
+    // Long ones would leave no room for the names.
+    th&-score {
+      white-space: normal;
+      text-align: end;
+    }
   }
 
   .RankingsPage-podiumScore {
@@ -671,7 +702,7 @@
 .UserCard {
   .item-points {
     .icon {
-      margin-right: 5px;
+      margin-inline-end: 5px;
     }
   }
 }

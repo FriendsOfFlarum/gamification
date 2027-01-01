@@ -59,8 +59,11 @@ class TagGate
      * Used to keep the page's vote loads off discussions that will never show
      * a vote: with no first post matched there is nothing for the dependent
      * vote load to key on, so Eloquent skips it altogether.
+     *
+     * @param bool $includeUntagged pass false where the query decides what is
+     *                              visible, so that it agrees with allows()
      */
-    public function constrainToEnabled(Builder|Relation $query): void
+    public function constrainToEnabled(Builder|Relation $query, bool $includeUntagged = true): void
     {
         $enabled = $this->enabledTagIds();
 
@@ -77,26 +80,23 @@ class TagGate
         // `tags` reaches Discussion through an extender rather than the
         // model, so it is not a callable relation here — query the pivot
         // directly instead.
-        // `tags` reaches Discussion through an extender rather than the
-        // model, so it is not a callable relation here — query the pivot
-        // directly instead.
         //
-        // Untagged discussions are deliberately left in. They are not gamified
+        // Untagged discussions are left in by default. They are not gamified
         // and allows() will say so, but excluding them from the load would
         // strip vote data from a forum whose discussions carry no tags, and
         // this constraint exists only to avoid needless work — never to change
         // what is visible.
-        $query->where(function ($outer) use ($enabled) {
+        $query->where(function ($outer) use ($enabled, $includeUntagged) {
             $outer->whereExists(function ($sub) use ($enabled) {
                 $sub->selectRaw('1')
                     ->from('discussion_tag')
                     ->whereColumn('discussion_tag.discussion_id', 'posts.discussion_id')
                     ->whereIn('discussion_tag.tag_id', $enabled);
-            })->orWhereNotExists(function ($sub) {
+            })->when($includeUntagged, fn ($outer) => $outer->orWhereNotExists(function ($sub) {
                 $sub->selectRaw('1')
                     ->from('discussion_tag')
                     ->whereColumn('discussion_tag.discussion_id', 'posts.discussion_id');
-            });
+            }));
         });
     }
 

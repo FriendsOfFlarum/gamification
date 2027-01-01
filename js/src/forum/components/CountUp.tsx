@@ -18,8 +18,8 @@ export interface CountUpAttrs extends ComponentAttrs {
  * gets the final number immediately.
  */
 export default class CountUp extends Component<CountUpAttrs> {
-  private displayed = 0;
-  private frame?: number;
+  protected displayed = 0;
+  protected frame?: number;
 
   oncreate(vnode: Mithril.VnodeDOM<CountUpAttrs, this>) {
     super.oncreate(vnode);
@@ -43,7 +43,7 @@ export default class CountUp extends Component<CountUpAttrs> {
     if (this.frame) cancelAnimationFrame(this.frame);
   }
 
-  private start() {
+  protected start() {
     const target = this.attrs.value || 0;
 
     if (typeof window === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {

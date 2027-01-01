@@ -5,6 +5,7 @@ import Link from 'flarum/common/components/Link';
 import Tooltip from 'flarum/common/components/Tooltip';
 import Avatar from 'flarum/common/components/Avatar';
 import Icon from 'flarum/common/components/Icon';
+import { debounce } from 'flarum/common/utils/throttleDebounce';
 import SubtreeRetainer from 'flarum/common/utils/SubtreeRetainer';
 
 import type Mithril from 'mithril';
@@ -16,12 +17,16 @@ export interface VotersAttrs extends ComponentAttrs {
 
 export default class Voters extends Component<VotersAttrs> {
   subtreeRetainer!: SubtreeRetainer;
-  lastRenderVotes: number = -1;
+  lastRenderVotes!: number;
   loading: boolean = false;
+
+  /** Several votes may arrive at once. */
+  protected reload = debounce(500, () => this.load());
 
   oninit(vnode: Mithril.Vnode) {
     super.oninit(vnode);
 
+    this.lastRenderVotes = this.attrs.post.votes();
     this.loading = !this.attrs.post.upvotes();
 
     if (this.loading) {
@@ -43,10 +48,8 @@ export default class Voters extends Component<VotersAttrs> {
 
   onupdate() {
     if (this.lastRenderVotes !== this.attrs.post.votes()) {
-      this.loading = true;
-      setTimeout(() => m.redraw(), 0);
       this.lastRenderVotes = this.attrs.post.votes();
-      this.load();
+      this.reload();
     }
   }
 
@@ -121,6 +124,8 @@ export default class Voters extends Component<VotersAttrs> {
     });
 
     this.loading = false;
+    // The voters may differ while their number doesn't.
+    this.subtreeRetainer.invalidate();
 
     m.redraw();
   }

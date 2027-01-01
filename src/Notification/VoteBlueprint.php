@@ -71,7 +71,7 @@ class VoteBlueprint implements BlueprintInterface, MailableInterface, AlertableI
      */
     public function getEmailViews(): array
     {
-        return ['text' => 'fof-gamification::email.plain.postVoted', 'html' => 'fof-gamification::email.html.postVoted'];
+        return ['text' => 'fof-gamification::emails.plain.postVoted', 'html' => 'fof-gamification::emails.html.postVoted'];
     }
 
     /**

@@ -37,7 +37,7 @@ class DiscussionsStarted implements MetricInterface
 
     public function label(): string
     {
-        return 'fof-gamification.forum.leaderboard.metric.discussions';
+        return 'fof-gamification.lib.leaderboard.metric.discussions';
     }
 
     public function supportsPeriods(): bool

@@ -2,10 +2,8 @@ import { extend } from 'flarum/common/extend';
 import app from 'flarum/forum/app';
 import UserPage from 'flarum/forum/components/UserPage';
 import LinkButton from 'flarum/common/components/LinkButton';
-import VotesUserPage from './components/VotesUserPage';
 
 export default function addUpvoteTabToUserProfile() {
-  app.routes['user.votes'] = { path: '/u/:username/votes', component: VotesUserPage };
   extend(UserPage.prototype, 'navItems', function (items) {
     const user = this.user;
     const icon = app.forum.attribute('fof-gamification.iconName');
