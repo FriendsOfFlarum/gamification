@@ -11,98 +11,33 @@
 
 namespace FoF\Gamification\Api\Controllers;
 
-use Flarum\Api\Controller\ShowForumController;
-use Flarum\Api\JsonApi;
-use Flarum\Foundation\Paths;
-use Flarum\Foundation\ValidationException;
-use Flarum\Http\RequestUtil;
-use Flarum\Settings\SettingsRepositoryInterface;
-use Illuminate\Contracts\Filesystem\Cloud;
-use Illuminate\Contracts\Filesystem\Factory as FilesystemFactory;
+use Flarum\Admin\LogoValidator;
+use Flarum\Api\Controller\UploadImageController;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Str;
-use Intervention\Image\ImageManager;
-use Laminas\Diactoros\UploadedFile;
-use Psr\Http\Message\ResponseInterface;
+use Intervention\Image\Interfaces\EncodedImageInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Message\UploadedFileInterface;
 
-class UploadTopImageController extends ShowForumController
+class UploadTopImageController extends UploadImageController
 {
-    /**
-     * @var Cloud
-     */
-    protected $uploadDir;
+    protected const SIZE = 150;
 
-    public function __construct(
-        JsonApi $api,
-        protected SettingsRepositoryInterface $settings,
-        protected Paths $paths,
-        protected ImageManager $imageManager,
-        FilesystemFactory $factory
-    ) {
-        parent::__construct($api);
+    protected ?string $validator = LogoValidator::class;
 
-        $this->uploadDir = $factory->disk('flarum-assets');
+    protected function makeImage(UploadedFileInterface $file): EncodedImageInterface
+    {
+        return $this->imageManager->read($file->getStream()->getMetadata('uri'))
+            ->cover(self::SIZE, self::SIZE)
+            ->toWebp();
     }
 
-    public function handle(ServerRequestInterface $request): ResponseInterface
+    protected function filenamePrefix(ServerRequestInterface $request): string
     {
-        RequestUtil::getActor($request)->assertAdmin();
+        return 'topimage'.Arr::get($request->getQueryParams(), 'id');
+    }
 
-        $id = (int) Arr::get($request->getQueryParams(), 'id', 0);
-
-        /** @var array<string, UploadedFile|array<string, UploadedFile>> $uploadedFiles */
-        $uploadedFiles = $request->getUploadedFiles();
-
-        /** @var UploadedFile|array<string, UploadedFile>|null $file */
-        $file = Arr::first($uploadedFiles);
-
-        if (!$file) {
-            throw new ValidationException(['file' => 'No file was uploaded']);
-        }
-
-        if (!$file instanceof UploadedFile) {
-            if (is_array($file)) {
-                $file = Arr::first($file);
-            }
-        }
-
-        $tmpFile = @tempnam($this->paths->storage.'/tmp', 'topimage.'.$id);
-        $file->moveTo($tmpFile);
-
-        switch ($id) {
-            case 1:
-                $size = 150;
-                break;
-            case 2:
-                $size = 125;
-                break;
-            default:
-                $size = 100;
-                break;
-        }
-
-        $image = $this->imageManager->read($tmpFile);
-
-        if (extension_loaded('exif')) {
-            $image->orient();
-        }
-
-        $encodedImage = $image->resize($size, $size)->toPng();
-
-        $key = "fof-gamification.topimage{$id}_path";
-        $uploadName = 'topimage-'.Str::lower(Str::random(8)).'.png';
-
-        $this->uploadDir->put($uploadName, $encodedImage);
-
-        $this->settings->set($key, $uploadName);
-
-        unlink($tmpFile);
-
-        return parent::handle(
-            // The parent controller expects a show forum request.
-            // `GET /api/forum`
-            $request->withMethod('GET')->withUri($request->getUri()->withPath('/api/forum'))
-        );
+    protected function filePathSettingKey(ServerRequestInterface $request, UploadedFileInterface $file): string
+    {
+        return "fof-gamification.{$this->filenamePrefix($request)}_path";
     }
 }

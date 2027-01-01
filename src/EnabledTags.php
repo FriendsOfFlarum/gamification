@@ -11,6 +11,8 @@
 
 namespace FoF\Gamification;
 
+use Illuminate\Database\Schema\Builder;
+
 class EnabledTags
 {
     public const SETTING = 'fof-gamification.enabled-tags';
@@ -65,5 +67,22 @@ class EnabledTags
             $tagIds,
             fn (int $id) => isset($granted[$id])
         )));
+    }
+
+    /**
+     * The setting's value for a forum that has never chosen its tags, or null without flarum/tags.
+     */
+    public static function initialValue(Builder $schema): ?string
+    {
+        if (!$schema->hasTable('tags')) {
+            return null;
+        }
+
+        $connection = $schema->getConnection();
+
+        return (string) json_encode(self::seedFromPermissions(
+            $connection->table('group_permission')->pluck('permission')->all(),
+            $connection->table('tags')->pluck('id')->map(fn ($id) => (int) $id)->all()
+        ));
     }
 }

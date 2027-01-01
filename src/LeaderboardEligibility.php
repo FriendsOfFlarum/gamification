@@ -14,6 +14,7 @@ namespace FoF\Gamification;
 use Carbon\Carbon;
 use Flarum\Extension\ExtensionManager;
 use Flarum\Settings\SettingsRepositoryInterface;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 
@@ -72,6 +73,25 @@ class LeaderboardEligibility
     }
 
     /**
+     * The members the pre-migration list names, leaving out names nobody has any more.
+     *
+     * @return int[]
+     */
+    public static function legacyExcludedUserIds(ConnectionInterface $connection): array
+    {
+        $names = self::parseLegacyUsernames(
+            $connection->table('settings')->where('key', 'fof-gamification.blockedUsers')->value('value')
+        );
+
+        return $names === [] ? [] : $connection->table('users')
+            ->whereIn('username', $names)
+            ->orderBy('id')
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    /**
      * Restrict a query on `users` to those eligible for the leaderboard.
      *
      * @param Builder<\Flarum\User\User>|QueryBuilder $query
@@ -82,6 +102,21 @@ class LeaderboardEligibility
         $this->excludeChosenGroups($query);
         $this->excludeSuspended($query);
         $this->excludeAnonymised($query);
+    }
+
+    /**
+     * The rules in force: a ranking made under others is out of date.
+     *
+     * @return array<int, mixed>
+     */
+    public function rules(): array
+    {
+        return [
+            $this->idsFromSetting(self::EXCLUDED_USERS),
+            $this->idsFromSetting(self::EXCLUDED_GROUPS),
+            $this->suspendIsEnabled() && $this->settings->get(self::EXCLUDE_SUSPENDED),
+            $this->gdprIsEnabled(),
+        ];
     }
 
     /**

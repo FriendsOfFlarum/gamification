@@ -1,5 +1,13 @@
 import Page, { IPageAttrs } from 'flarum/common/components/Page';
+import ItemList from 'flarum/common/utils/ItemList';
 import type Mithril from 'mithril';
+import type User from 'flarum/common/models/User';
+import type LeaderboardEntry from '../../common/models/LeaderboardEntry';
+interface MetricOption {
+    key: string;
+    label: string;
+    supportsPeriods: boolean;
+}
 /**
  * The leaderboard.
  *
@@ -8,27 +16,42 @@ import type Mithril from 'mithril';
  * period being asked for rather than to the person.
  */
 export default class RankingsPage extends Page<IPageAttrs> {
-    private entries;
-    private loading;
-    private loadingMore;
-    private jumping;
-    private hasMore;
-    private metric;
-    private period;
+    protected entries: LeaderboardEntry[];
+    protected limit: number;
+    /** Not the number of entries: members the viewer may not see are left out of them. */
+    protected offset: number;
+    protected loading: boolean;
+    protected loadingMore: boolean;
+    protected jumping: boolean;
+    protected hasMore: boolean;
+    protected metric: string;
+    protected period: string;
     /** Where the viewer stands, or null if they are not on the board. */
-    private standing;
+    protected standing: {
+        position: number;
+        score: number;
+        toNext: number | null;
+    } | null;
     /** People worth calling out beyond the top three. */
-    private highlights;
+    protected highlights: Record<string, {
+        displayName: string;
+        avatarUrl: string | null;
+        slug: string;
+        score?: number;
+        places?: number;
+        days?: number;
+    }>;
     oninit(vnode: Mithril.Vnode<IPageAttrs, this>): void;
-    private metrics;
-    private periods;
-    private currentMetric;
-    private refresh;
-    private load;
-    private loadMore;
-    private changeMetric;
-    private changePeriod;
-    private updateRoute;
+    oncreate(vnode: Mithril.VnodeDOM<IPageAttrs, this>): void;
+    protected metrics(): MetricOption[];
+    protected periods(): string[];
+    protected currentMetric(): MetricOption | undefined;
+    protected load(): Promise<void | import("flarum/common/Store").ApiResponsePlural<LeaderboardEntry>>;
+    protected loadMore(): void;
+    protected changeMetric(metric: string): void;
+    protected changePeriod(period: string): void;
+    /** The route's key includes its parameters, so this opens a new page, which loads itself. */
+    protected updateRoute(): void;
     /**
      * Page forward until the viewer's own row is loaded, then scroll to it.
      *
@@ -36,29 +59,23 @@ export default class RankingsPage extends Page<IPageAttrs> {
      * times to find themselves, which is enough friction that most people will
      * not bother.
      */
-    private jumpToMe;
-    private controls;
-    /**
-     * The awards that stay winnable.
-     *
-     * The podium belongs to whoever has been here longest. These belong to
-     * whoever showed up this week, which is the only part most members can
-     * change — so they are given their own row rather than buried.
-     */
+    protected jumpToMe(): Promise<void>;
+    protected controlItems(): ItemList<Mithril.Children>;
     /**
      * The selected period, phrased to sit inside a sentence.
      *
      * "this month" rather than "This month", because it is read as part of an
      * explanation rather than as the label on a control.
      */
-    private periodName;
+    protected periodName(): string;
     /** The window an award is measured against — "last month", not "this month". */
-    private previousPeriodName;
+    protected previousPeriodName(): string;
     /**
      * The sentence explaining what an award measures.
      */
-    private highlightHelp;
-    private highlightStrip;
+    protected highlightHelp(key: string): Mithril.Children;
+    protected highlightItems(): ItemList<Mithril.Children>;
+    protected highlight(key: string, icon: string, value: Mithril.Children): Mithril.Children;
     /**
      * How wide an entry's bar should be, as a percentage.
      *
@@ -71,7 +88,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
      * The floor keeps the last place a bar rather than a sliver, so it still
      * reads as a row with a value.
      */
-    private barWidth;
+    protected barWidth(entry: LeaderboardEntry): number;
     /**
      * The top three, given room to be the point of the page.
      *
@@ -81,7 +98,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
      * on a wide screen; the ordering is CSS, so they stack 1-2-3 when the row
      * will not fit.
      */
-    private podium;
+    protected podium(): Mithril.Children;
     /**
      * Which way somebody is going.
      *
@@ -89,11 +106,11 @@ export default class RankingsPage extends Page<IPageAttrs> {
      * an achievement whoever is top, so it is worth more encouragement than the
      * position itself.
      */
-    private movement;
-    /**
-     * Everybody from fourth down.
-     */
-    private rows;
+    protected movement(entry: LeaderboardEntry): Mithril.Children;
+    /** Everybody from fourth down. By position, as members the viewer may not see are missing. */
+    protected listed(): LeaderboardEntry[];
+    protected isViewer(user: User): boolean;
+    protected rows(): Mithril.Children;
     /**
      * The position as an ordinal.
      *
@@ -101,6 +118,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
      * English suffixes being appended to numbers in languages that do not use
      * them.
      */
-    private ordinal;
+    protected ordinal(position: number): Mithril.Children;
     view(): JSX.Element;
 }
+export {};

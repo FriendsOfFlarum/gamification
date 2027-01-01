@@ -9,7 +9,6 @@
  * file that was distributed with this source code.
  */
 
-use FoF\Gamification\Vote;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Database\Schema\Builder;
 
@@ -19,27 +18,11 @@ return [
             $table->integer('value')->default(0);
         });
 
-        Vote::query()->chunk(100, function ($votes) {
-            /**
-             * @var $vote Vote
-             */
-            foreach ($votes as $vote) {
-                $val = $vote->type === 'Up'
-                    ? 1
-                    : (
-                        $vote->type === 'Down'
-                        ? -1
-                        : 0
-                    );
+        $votes = fn () => $schema->getConnection()->table('post_votes');
 
-                if ($val === 0) {
-                    $vote->delete();
-                } else {
-                    $vote->value = $val;
-                    $vote->save();
-                }
-            }
-        });
+        $votes()->where('type', 'Up')->update(['value' => 1]);
+        $votes()->where('type', 'Down')->update(['value' => -1]);
+        $votes()->where('value', 0)->delete();
 
         $schema->table('post_votes', function (Blueprint $table) {
             $table->dropColumn('type');

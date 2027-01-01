@@ -23,7 +23,7 @@
   height: 48px;
   width: 36px;
 
-  left: 0;
+  inset-inline-start: 0;
 
   background: var(--body-bg);
 
@@ -97,6 +97,11 @@
 
     line-height: 1;
 
+    .icon {
+      top: 50%;
+      transform: translate(-50%, -50%);
+    }
+
     span {
       text-align: center;
     }
@@ -110,19 +115,19 @@
 
   @media (max-width: @screen-tablet-under) {
     margin-top: -8px;
-    float: right;
+    float: inline-end;
   }
 }
 
 .Post-votes {
   @media @tablet-up {
-    margin-left: 12px;
+    margin-inline-start: 12px;
   }
 
   @screen-tablet-under: @screen-tablet - 0.01px;
 
   @media (max-width: @screen-tablet-under) {
-    margin-right: 4px;
+    margin-inline-end: 4px;
     margin-top: 8px;
   }
 }
@@ -131,7 +136,7 @@
   &.panePinned,
   &.paneShowing {
     .DiscussionListItem-votes.alternateLayout {
-      left: 6px;
+      inset-inline-start: 6px;
     }
   }
 }
@@ -153,11 +158,11 @@
 // its own line with a large gap. See flarum/framework#4765.
 .CommentPost .Post-actions:has(.CommentPost-votes.alternateLayout) {
   width: 100%;
-  text-align: right;
+  text-align: end;
 
   .CommentPost-votes.alternateLayout {
     position: absolute;
-    left: 0;
+    inset-inline-start: 0;
 
     button {
       padding: 0;

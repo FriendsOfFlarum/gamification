@@ -16,11 +16,11 @@ export interface CountUpAttrs extends ComponentAttrs {
  * gets the final number immediately.
  */
 export default class CountUp extends Component<CountUpAttrs> {
-    private displayed;
-    private frame?;
+    protected displayed: number;
+    protected frame?: number;
     oncreate(vnode: Mithril.VnodeDOM<CountUpAttrs, this>): void;
     onupdate(vnode: Mithril.VnodeDOM<CountUpAttrs, this>): void;
     onremove(vnode: Mithril.VnodeDOM<CountUpAttrs, this>): void;
-    private start;
+    protected start(): void;
     view(): JSX.Element;
 }

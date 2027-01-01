@@ -11,7 +11,6 @@
 
 use Flarum\Database\Migration;
 use Flarum\Group\Group;
-use Flarum\Group\Permission;
 use Illuminate\Database\Schema\Builder;
 
 $default = Migration::addPermissions([
@@ -21,7 +20,9 @@ $default = Migration::addPermissions([
 
 return [
     'up' => function (Builder $schema) use ($default) {
-        Permission::where('permission', 'reflar.gamification.viewRankingPage')->update(['permission' => 'fof.gamification.viewRankingPage']);
+        $schema->getConnection()->table('group_permission')
+            ->where('permission', 'reflar.gamification.viewRankingPage')
+            ->update(['permission' => 'fof.gamification.viewRankingPage']);
 
         return $default['up']($schema);
     },

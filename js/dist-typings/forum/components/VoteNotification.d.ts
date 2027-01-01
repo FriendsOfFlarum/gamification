@@ -2,4 +2,4 @@ export default class UpvotedNotification extends Notification<import("flarum/for
     constructor();
     content(): any[];
 }
-import Notification from "flarum/forum/components/Notification";
+import Notification from 'flarum/forum/components/Notification';

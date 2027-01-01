@@ -37,7 +37,7 @@ class VotesReceived implements MetricInterface
 
     public function label(): string
     {
-        return 'fof-gamification.forum.leaderboard.metric.votes';
+        return 'fof-gamification.lib.leaderboard.metric.votes';
     }
 
     public function supportsPeriods(): bool
