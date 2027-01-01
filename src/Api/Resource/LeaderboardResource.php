@@ -20,6 +20,7 @@ use Flarum\Api\Schema;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\Exception\PermissionDeniedException;
 use Flarum\User\User;
+use FoF\Gamification\Leaderboard\MetricInterface;
 use FoF\Gamification\Leaderboard\MetricRegistry;
 use FoF\Gamification\Leaderboard\Period;
 use FoF\Gamification\LeaderboardEligibility;
@@ -91,23 +92,34 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
     }
 
     /**
-     * @return array{position: int, score: int}|null
+     * The metric and period named on the request.
+     *
+     * Anything unrecognised falls back rather than erroring: it may be a stale link, or a metric
+     * whose extension has since been disabled.
+     *
+     * @return array{MetricInterface|null, Period}
      */
-    private function standingFor(OriginalContext $context): ?array
+    private function requested(OriginalContext $context): array
     {
         $filter = $context->request->getQueryParams()['filter'] ?? [];
 
-        $metric = $this->metrics->get((string) ($filter['metric'] ?? '')) ?? $this->metrics->default();
-
-        if ($metric === null) {
-            return null;
-        }
-
-        return $this->metrics->standingFor(
-            $metric,
+        return [
+            $this->metrics->get((string) ($filter['metric'] ?? '')) ?? $this->metrics->default(),
             Period::fromRequest($filter['period'] ?? null, Period::configured($this->settings)),
-            $context->getActor()->id
-        );
+        ];
+    }
+
+    /**
+     * @return array{position: int, score: int, toNext: int|null}|null
+     */
+    private function standingFor(OriginalContext $context): ?array
+    {
+        [$metric, $period] = $this->requested($context);
+        $actor = $context->getActor();
+
+        $standing = $metric ? $this->metrics->standingFor($metric, $period, $actor->id) : null;
+
+        return $standing && $this->users([$actor->id], $context)->isNotEmpty() ? $standing : null;
     }
 
     /**
@@ -115,17 +127,9 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
      */
     private function highlightsFor(OriginalContext $context): array
     {
-        $filter = $context->request->getQueryParams()['filter'] ?? [];
+        [$metric, $period] = $this->requested($context);
 
-        $metric = $this->metrics->get((string) ($filter['metric'] ?? '')) ?? $this->metrics->default();
-
-        if ($metric === null) {
-            return [];
-        }
-
-        $period = Period::fromRequest($filter['period'] ?? null, Period::configured($this->settings));
-
-        $highlights = $this->metrics->highlightsFor($metric, $period);
+        $highlights = $metric ? $this->metrics->highlightsFor($metric, $period) : [];
 
         if ($highlights === []) {
             return [];
@@ -175,38 +179,12 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
 
     public function filters(): array
     {
-        // Not filters in the narrowing sense — they choose which ranking is
-        // computed, so the same person comes back with a different score and
-        // position. They live here because JSON:API reserves the top-level
-        // query namespace, and `filter` is the only place a resource may put
-        // parameters of its own.
-        //
-        // Both rebuild the query rather than constrain it, and either may
-        // arrive first, so each re-reads the other from the request.
+        // They choose which ranking is computed rather than narrow it down, so query() has read
+        // them already. Declared because `filter` is where a resource may take parameters.
         return [
-            CustomFilter::make('metric', function (object $query, string|array $value, OriginalContext $context) {
-                $this->rebuild($query, $context);
-            }),
-            CustomFilter::make('period', function (object $query, string|array $value, OriginalContext $context) {
-                $this->rebuild($query, $context);
-            }),
+            CustomFilter::make('metric', fn () => null),
+            CustomFilter::make('period', fn () => null),
         ];
-    }
-
-    /**
-     * Put the metric and period named on the request on the descriptor.
-     */
-    private function rebuild(object $query, OriginalContext $context): void
-    {
-        $filter = $context->request->getQueryParams()['filter'] ?? [];
-
-        // An unrecognised metric falls back rather than erroring: the value
-        // comes off a query string, so it may be a stale link, or a metric
-        // whose extension has since been disabled.
-        $metric = $this->metrics->get((string) ($filter['metric'] ?? '')) ?? $this->metrics->default();
-
-        $query->metric = $metric;
-        $query->period = Period::fromRequest($filter['period'] ?? null, Period::configured($this->settings));
     }
 
     public function sorts(): array
@@ -232,13 +210,9 @@ class LeaderboardResource extends AbstractResource implements Listable, Countabl
             throw new PermissionDeniedException();
         }
 
-        // Starts as the default ranking; the metric and period filters swap in
-        // another if the request named one.
-        $descriptor = (object) ['metric' => null, 'period' => Period::configured($this->settings)];
+        [$metric, $period] = $this->requested($context);
 
-        $this->rebuild($descriptor, $context);
-
-        return $descriptor;
+        return (object) compact('metric', 'period');
     }
 
     /**

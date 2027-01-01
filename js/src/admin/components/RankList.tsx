@@ -116,8 +116,8 @@ export default class RankList extends Component {
   }
 
   protected delete(rank: Rank) {
-    rank
-      .delete()
+    this.saving = this.saving
+      .then(() => rank.delete())
       // The request's own error alert says what was wrong.
       .catch(() => {})
       .then(() => m.redraw());

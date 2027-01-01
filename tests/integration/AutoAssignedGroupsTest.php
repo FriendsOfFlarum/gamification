@@ -15,6 +15,7 @@ use Flarum\Group\Group;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use Flarum\User\User;
 use FoF\Gamification\Jobs\AutoAssignUserGroups;
+use FoF\Gamification\Jobs\RecountPoints;
 use FoF\Gamification\Tests\EnhancedTestCase;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -115,6 +116,19 @@ class AutoAssignedGroupsTest extends EnhancedTestCase
         $this->database()->table('group_user')->insert(['group_id' => self::REWARD_GROUP, 'user_id' => self::AUTHOR]);
 
         $this->assign();
+        $this->assertSame([], $this->groupIds());
+    }
+
+    #[Test]
+    public function a_recount_run_again_still_corrects_the_groups(): void
+    {
+        $this->setting('fof-gamification.autoAssignedGroups', json_encode([['groupId' => self::REWARD_GROUP, 'minPoints' => 1]]));
+        $this->app();
+        // As a worker leaves it when it stops after saving the points.
+        $this->database()->table('group_user')->insert(['group_id' => self::REWARD_GROUP, 'user_id' => self::AUTHOR]);
+
+        $this->app()->getContainer()->call([new RecountPoints([self::AUTHOR]), 'handle']);
+
         $this->assertSame([], $this->groupIds());
     }
 }

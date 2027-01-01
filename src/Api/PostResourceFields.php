@@ -135,7 +135,7 @@ class PostResourceFields
         }
 
         if ($post->id === $post->discussion->first_post_id) {
-            $this->gamification->calculateTrending(Vote::updateDiscussionVotes($post->discussion));
+            $this->gamification->refreshDiscussion($post->discussion);
         }
 
         $actor->last_vote_time = Carbon::now();

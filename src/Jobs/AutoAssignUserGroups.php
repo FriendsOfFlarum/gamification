@@ -46,6 +46,41 @@ class AutoAssignUserGroups implements ShouldQueue
         return json_decode($settings->get('fof-gamification.autoAssignedGroups') ?: '[]', true) ?: [];
     }
 
+    /**
+     * Any one of a group's rules is enough.
+     *
+     * @param array<int, array{groupId?: int, minPoints?: int|null, maxPoints?: int|null}> $rules
+     *
+     * @return array<int, bool> by group ID, whether a member with these points belongs to it
+     */
+    public static function reached(array $rules, int $points): array
+    {
+        $reached = [];
+
+        foreach ($rules as $entry) {
+            $id = (int) Arr::get($entry, 'groupId');
+            $min = Arr::get($entry, 'minPoints');
+            $max = Arr::get($entry, 'maxPoints');
+
+            // The UI doesn't offer admin, but we'll skip it here in case it was manually added in the database
+            // This way we never add or remove the admin group
+            // Also ignore the 2 virtual groups
+            if (in_array($id, [Group::ADMINISTRATOR_ID, Group::MEMBER_ID, Group::GUEST_ID])) {
+                continue;
+            }
+
+            // If an entry has min=null and max=null, it will never match, which is intentional as it allows "deprecating" a group that will be progressively removed
+            // Or removed in one go with the console command before deleting the rule entry
+            $matches = (!is_null($min) || !is_null($max))
+                && (is_null($min) || $points >= $min)
+                && (is_null($max) || $points <= $max);
+
+            $reached[$id] = ($reached[$id] ?? false) || $matches;
+        }
+
+        return $reached;
+    }
+
     public function handle(SettingsRepositoryInterface $settings, Dispatcher $dispatcher): void
     {
         $entries = self::rules($settings);
@@ -90,31 +125,7 @@ class AutoAssignUserGroups implements ShouldQueue
          */
         $currentUserGroupIds = $this->user->groups->pluck('id');
 
-        /** @var array<int, bool> $reached by group ID; any one of a group's rules is enough */
-        $reached = [];
-
-        foreach ($entries as $entry) {
-            $id = (int) Arr::get($entry, 'groupId');
-            $min = Arr::get($entry, 'minPoints');
-            $max = Arr::get($entry, 'maxPoints');
-
-            // The UI doesn't offer admin, but we'll skip it here in case it was manually added in the database
-            // This way we never add or remove the admin group
-            // Also ignore the 2 virtual groups
-            if (in_array($id, [Group::ADMINISTRATOR_ID, Group::MEMBER_ID, Group::GUEST_ID])) {
-                continue;
-            }
-
-            // If an entry has min=null and max=null, it will never match, which is intentional as it allows "deprecating" a group that will be progressively removed
-            // Or removed in one go with the console command before deleting the rule entry
-            $matches = (!is_null($min) || !is_null($max))
-                && (is_null($min) || $this->user->votes >= $min)
-                && (is_null($max) || $this->user->votes <= $max);
-
-            $reached[$id] = ($reached[$id] ?? false) || $matches;
-        }
-
-        foreach ($reached as $id => $shouldHave) {
+        foreach (self::reached($entries, $this->user->votes) as $id => $shouldHave) {
             if ($currentUserGroupIds->contains($id) === $shouldHave) {
                 continue;
             }
@@ -146,7 +157,7 @@ class AutoAssignUserGroups implements ShouldQueue
             $this->user->groups()->detach($groupsToRemove);
         }
 
-        // Same as in EditUserHandler. Avoids any issue with extensions using the old relation data that was previously loaded
+        // The listeners must see the new groups.
         $this->user->unsetRelation('groups');
 
         return $oldGroups;

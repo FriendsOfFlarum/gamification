@@ -52,6 +52,11 @@ class RankResource extends Resource\AbstractDatabaseResource
         ];
     }
 
+    public function deleted(object $model, OriginalContext $context): void
+    {
+        $model->getConnection()->table('rank_users')->where('rank_id', $model->id)->delete();
+    }
+
     public function fields(): array
     {
         return [

@@ -54,7 +54,10 @@ class VoteNotificationsJob implements ShouldQueue
         ])->first();
 
         if (!$user || !$this->mayBeTold($user, $post, $voter)) {
-            $existing?->delete();
+            if ($existing) {
+                $existing->delete();
+                Notification::forgetCachedCounts([$existing->user_id]);
+            }
         } elseif ($existing) {
             /** @phpstan-ignore-next-line */
             $existing->data = $this->vote->value;

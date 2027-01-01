@@ -13,7 +13,6 @@ namespace FoF\Gamification\Listeners;
 
 use Flarum\Discussion\Event\Started;
 use FoF\Gamification\Gamification;
-use FoF\Gamification\Vote;
 
 class AddDiscussionVotes
 {
@@ -24,6 +23,6 @@ class AddDiscussionVotes
 
     public function handle(Started $event): void
     {
-        $this->gamification->calculateTrending(Vote::updateDiscussionVotes($event->discussion));
+        $this->gamification->refreshDiscussion($event->discussion);
     }
 }

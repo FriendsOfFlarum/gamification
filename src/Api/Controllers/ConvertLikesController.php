@@ -47,7 +47,7 @@ class ConvertLikesController implements RequestHandlerInterface
             try {
                 $this->queue->push(new ConvertLikesToUpvotes());
             } catch (Throwable $e) {
-                // Never queued, so the job can't say that it failed.
+                // If it never reached the queue, the job can't say that it failed.
                 $this->settings->delete(self::STATUS);
 
                 throw $e;

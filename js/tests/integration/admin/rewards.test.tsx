@@ -70,3 +70,19 @@ it.each([
 
   expect(value()).toBe(expected);
 });
+
+it('keeps an excluded user it could not load, even when a search in the picker loads them', async () => {
+  jest.spyOn(app.store, 'find').mockRejectedValue({ status: 500 });
+  const show = jest.spyOn(app.modal, 'show').mockImplementation(() => Promise.resolve());
+  const value = Stream('[7]');
+  const setting = mq(ExcludedUsersSetting, { value });
+  await new Promise((resolve) => setTimeout(resolve));
+  setting.redraw();
+
+  setting.click('.ExcludedUsersSetting > .Button');
+  const user = (id: string) => app.store.pushObject({ type: 'users', id, attributes: { username: `user${id}`, displayName: `user${id}` } } as any);
+  user('7');
+  (show.mock.calls[0][1] as any).onsubmit([user('8')]);
+
+  expect(value()).toBe('[7,8]');
+});

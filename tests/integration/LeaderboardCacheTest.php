@@ -36,6 +36,7 @@ class LeaderboardCacheTest extends EnhancedTestCase
 
         $this->extension('flarum-suspend', 'fof-gamification');
         $this->setting(LeaderboardEligibility::EXCLUDE_SUSPENDED, '1');
+        $this->setting(LeaderboardEligibility::EXCLUDED_GROUPS, '[4]');
 
         $this->prepareDatabase([
             User::class => [
@@ -123,21 +124,36 @@ class LeaderboardCacheTest extends EnhancedTestCase
         $this->assertSame(['4'], $this->listedUserIds());
     }
 
+    #[Test]
+    public function a_member_excluded_since_has_no_standing(): void
+    {
+        $this->assertSame(1, $this->board(3)['meta']['standing']['position']);
+
+        $this->database()->table('group_user')->insert(['group_id' => 4, 'user_id' => 3]);
+
+        $this->assertNull($this->board(3)['meta']['standing']);
+    }
+
     /**
      * @return string[]
      */
     private function listedUserIds(): array
     {
+        return array_map(fn (array $entry) => $entry['relationships']['user']['data']['id'], $this->board(1)['data']);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function board(int $actorId): array
+    {
         $response = $this->send(
-            $this->request('GET', '/api/leaderboard-entries', ['authenticatedAs' => 1])
+            $this->request('GET', '/api/leaderboard-entries', ['authenticatedAs' => $actorId])
                 ->withQueryParams(['filter' => ['metric' => 'posts', 'period' => 'day']])
         );
 
         $this->assertSame(200, $response->getStatusCode());
 
-        return array_map(
-            fn (array $entry) => $entry['relationships']['user']['data']['id'],
-            json_decode((string) $response->getBody(), true)['data']
-        );
+        return json_decode((string) $response->getBody(), true);
     }
 }

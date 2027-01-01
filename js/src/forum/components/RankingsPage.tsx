@@ -18,6 +18,7 @@ import Icon from 'flarum/common/components/Icon';
 import Tooltip from 'flarum/common/components/Tooltip';
 import RankingImage from './RankingImage';
 import CountUp from './CountUp';
+import type User from 'flarum/common/models/User';
 import type LeaderboardEntry from '../../common/models/LeaderboardEntry';
 
 interface MetricOption {
@@ -320,7 +321,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
    * reads as a row with a value.
    */
   protected barWidth(entry: LeaderboardEntry): number {
-    const listed = this.entries.slice(3).map((e) => e.score());
+    const listed = this.listed().map((e) => e.score());
 
     if (!listed.length) return 100;
 
@@ -344,7 +345,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
    * will not fit.
    */
   protected podium(): Mithril.Children {
-    const top = this.entries.slice(0, 3);
+    const top = this.entries.filter((entry) => entry.position() <= 3);
 
     if (!top.length) return null;
 
@@ -357,7 +358,11 @@ export default class RankingsPage extends Page<IPageAttrs> {
           if (!user) return null;
 
           return (
-            <li className={`RankingsPage-podiumPlace RankingsPage-podiumPlace--${position}`} key={entry.id()}>
+            <li
+              className={`RankingsPage-podiumPlace RankingsPage-podiumPlace--${position}`}
+              key={entry.id()}
+              id={this.isViewer(user) ? 'RankingsPage-me' : undefined}
+            >
               <Link href={app.route.user(user)} className="RankingsPage-podiumLink">
                 <span className="RankingsPage-podiumMedal">
                   <RankingImage place={position} />
@@ -422,18 +427,23 @@ export default class RankingsPage extends Page<IPageAttrs> {
     );
   }
 
-  /**
-   * Everybody from fourth down.
-   */
+  /** Everybody from fourth down. By position, as members the viewer may not see are missing. */
+  protected listed(): LeaderboardEntry[] {
+    return this.entries.filter((entry) => entry.position() > 3);
+  }
+
+  protected isViewer(user: User): boolean {
+    return user.id() === app.session.user?.id();
+  }
+
   protected rows(): Mithril.Children {
-    return this.entries.slice(3).map((entry) => {
+    return this.listed().map((entry) => {
       const user = entry.user();
       const position = entry.position();
 
       if (!user) return null;
 
-      const viewer = app.session.user;
-      const isViewer = Boolean(viewer) && user.id() === viewer!.id();
+      const isViewer = this.isViewer(user);
 
       return (
         <tr
@@ -511,7 +521,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
 
         {this.loading ? (
           <LoadingIndicator />
-        ) : this.entries.length === 0 ? (
+        ) : this.entries.length === 0 && !this.hasMore ? (
           <Placeholder text={app.translator.trans('fof-gamification.forum.leaderboard.empty')} />
         ) : (
           <>
@@ -519,7 +529,7 @@ export default class RankingsPage extends Page<IPageAttrs> {
 
             {!highlights.isEmpty() && <ul className="RankingsPage-highlights">{highlights.toArray()}</ul>}
 
-            {this.entries.length > 3 && (
+            {this.listed().length > 0 && (
               <table className="rankings">
                 <thead>
                   <tr>

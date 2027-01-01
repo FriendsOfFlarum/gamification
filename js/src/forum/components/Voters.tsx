@@ -124,6 +124,8 @@ export default class Voters extends Component<VotersAttrs> {
     });
 
     this.loading = false;
+    // The voters may differ while their number doesn't.
+    this.subtreeRetainer.invalidate();
 
     m.redraw();
   }

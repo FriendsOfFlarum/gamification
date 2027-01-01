@@ -68,6 +68,11 @@ class MetricRegistry
     public const CACHE_TTL = 300;
 
     /**
+     * A period that is over hardly changes.
+     */
+    public const PREVIOUS_CACHE_TTL = 86400;
+
+    /**
      * @var array<string, MetricInterface>
      */
     private array $metrics = [];
@@ -159,14 +164,14 @@ class MetricRegistry
             }
 
             return $ranking;
-        });
+        }, $previous ? self::PREVIOUS_CACHE_TTL : self::CACHE_TTL);
     }
 
     /**
      * What a result depends on is stored with it rather than in its key: the file cache
      * never deletes the entries nobody asks for again, such as yesterday's.
      */
-    private function remember(string $key, Period $period, callable $compute): array
+    private function remember(string $key, Period $period, callable $compute, int $ttl = self::CACHE_TTL): array
     {
         $key = "fof-gamification.leaderboard.$key";
         $dependsOn = [$period->since()?->toIso8601String(), $this->eligibility->rules()];
@@ -178,7 +183,7 @@ class MetricRegistry
 
         $result = $compute();
 
-        $this->cache->put($key, compact('dependsOn', 'result'), self::CACHE_TTL);
+        $this->cache->put($key, compact('dependsOn', 'result'), $ttl);
 
         return $result;
     }
@@ -399,10 +404,16 @@ class MetricRegistry
      */
     public function standingFor(MetricInterface $metric, Period $period, ?int $userId): ?array
     {
+        $ranking = $this->ranking($metric, $period);
+
+        if ($userId === null || !isset($ranking[$userId])) {
+            return null;
+        }
+
         $place = 0;
         $previousScore = null;
 
-        foreach ($this->ranking($metric, $period) as $rankedId => $score) {
+        foreach ($ranking as $rankedId => $score) {
             $place++;
 
             if ($rankedId === $userId) {

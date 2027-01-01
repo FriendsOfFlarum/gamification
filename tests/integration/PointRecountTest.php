@@ -265,6 +265,62 @@ class PointRecountTest extends EnhancedTestCase
         $this->assertStringStartsWith('2024-01-01', $this->database()->table('post_votes')->value('updated_at'));
     }
 
+    #[Test]
+    public function converted_likes_keep_their_dates(): void
+    {
+        $this->extension('flarum-likes');
+        $this->prepareDatabase([
+            'post_likes' => [
+                ['post_id' => 1, 'user_id' => 1, 'created_at' => '2023-05-06 07:08:09'],
+                ['post_id' => 1, 'user_id' => self::VOTER, 'created_at' => '2023-05-06 07:08:09'],
+            ],
+            'post_votes' => [['post_id' => 1, 'user_id' => self::VOTER, 'value' => -1, 'created_at' => '2022-01-01 00:00:00', 'updated_at' => '2022-01-01 00:00:00']],
+        ]);
+
+        $this->app()->getContainer()->call([new ConvertLikesToUpvotes(), 'handle']);
+
+        $votes = $this->database()->table('post_votes')->get()->keyBy('user_id');
+        $this->assertStringStartsWith('2023-05-06', $votes[1]->created_at);
+        $this->assertSame(1, (int) $votes[self::VOTER]->value);
+        $this->assertStringStartsWith('2022-01-01', $votes[self::VOTER]->created_at);
+        $this->assertStringStartsWith('2023-05-06', $votes[self::VOTER]->updated_at);
+    }
+
+    #[Test]
+    public function converting_many_likes_does_not_query_per_post(): void
+    {
+        $ids = range(10, 17);
+        $now = Carbon::now()->toDateTimeString();
+
+        $this->extension('flarum-likes');
+        $this->prepareDatabase([
+            User::class       => array_map(fn (int $id) => ['id' => $id, 'username' => "user$id", 'email' => "user$id@machine.local", 'is_email_confirmed' => 1], $ids),
+            Discussion::class => array_map(fn (int $id) => ['id' => $id, 'title' => "Discussion $id", 'created_at' => $now, 'last_posted_at' => $now, 'user_id' => $id, 'first_post_id' => $id, 'comment_count' => 1], $ids),
+            Post::class       => array_map(fn (int $id) => ['id' => $id, 'discussion_id' => $id, 'number' => 1, 'created_at' => $now, 'user_id' => $id, 'type' => 'comment', 'content' => '<t><p>post</p></t>'], $ids),
+            'post_likes'      => array_map(fn (int $id) => ['post_id' => $id, 'user_id' => self::VOTER, 'created_at' => $now], $ids),
+        ]);
+
+        $response = $this->send($this->request('POST', '/api/fof/gamification/convert', ['authenticatedAs' => 1]));
+
+        $this->assertSame(204, $response->getStatusCode());
+
+        foreach ($ids as $id) {
+            $this->assertSame(1, $this->points($id));
+            $this->assertSame(1, (int) $this->database()->table('discussions')->where('id', $id)->value('votes'));
+        }
+    }
+
+    #[Test]
+    public function deleting_a_rank_takes_it_from_its_members(): void
+    {
+        $this->vote(self::VOTER, 'up');
+        $this->assertSame([1], $this->rankIds(self::AUTHOR));
+
+        $this->assertSame(204, $this->send($this->request('DELETE', '/api/ranks/1', ['authenticatedAs' => 1]))->getStatusCode());
+
+        $this->assertSame([], $this->rankIds(self::AUTHOR));
+    }
+
     /**
      * Every changed total is a row of its own to write.
      */
@@ -273,7 +329,7 @@ class PointRecountTest extends EnhancedTestCase
         $grammar = $this->database()->getQueryGrammar();
 
         return array_map(
-            fn (string $table) => 'update '.$grammar->wrapTable($table).' set '.$grammar->wrap('votes').' = ? where '.$grammar->wrap('id').' = ?',
+            fn (string $table) => 'update '.$grammar->wrapTable($table).' set '.$grammar->wrap('votes').' = ?',
             ['users', 'discussions']
         );
     }
@@ -281,6 +337,8 @@ class PointRecountTest extends EnhancedTestCase
     #[Test]
     public function deleting_a_discussion_or_a_voter_does_not_query_per_author(): void
     {
+        $this->setting('fof-gamification.autoAssignedGroups', '[{"groupId":4,"minPoints":100}]');
+
         $ids = range(10, 17);
         $now = Carbon::now()->toDateTimeString();
 

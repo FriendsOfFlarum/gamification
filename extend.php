@@ -84,7 +84,6 @@ return [
         ->listen(Deleted::class, Listeners\RemoveVoteHandler::class)
         ->listen(Started::class, Listeners\AddDiscussionVotes::class)
         ->listen(Reset::class, Listeners\RestoreEnabledTags::class)
-        ->listen(Events\UserPointsUpdated::class, Listeners\UpdateAutoAssignedGroups::class)
         ->subscribe(Listeners\QueueJobs::class),
 
     new Extend\ApiResource(Api\Resource\RankResource::class),

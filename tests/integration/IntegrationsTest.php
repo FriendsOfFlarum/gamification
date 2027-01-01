@@ -196,6 +196,21 @@ class IntegrationsTest extends EnhancedTestCase
         $this->assertSame(0, $this->database()->table('rank_users')->count());
     }
 
+    #[Test]
+    public function erasing_an_unvoted_first_post_counts_the_votes_of_the_next_one(): void
+    {
+        $this->extension('flarum-gdpr');
+        $this->app();
+        $this->database()->table('posts')->where('id', 2)->update(['user_id' => self::VOTER]);
+        $this->database()->table('post_votes')->insert(['post_id' => 2, 'user_id' => 1, 'value' => 1]);
+
+        $this->erase(self::AUTHOR);
+
+        $discussion = $this->database()->table('discussions')->find(1);
+        $this->assertSame(2, (int) $discussion->first_post_id);
+        $this->assertSame(1, (int) $discussion->votes);
+    }
+
     private function erase(int $userId): void
     {
         foreach ([Votes::class, Posts::class, \Flarum\Gdpr\Data\User::class] as $type) {

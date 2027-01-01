@@ -80,6 +80,21 @@ export default class ExcludedUsersSetting extends Component<SettingFieldAttrs> {
       .filter((user): user is User => !!user);
   }
 
+  protected choose(): void {
+    // Searching in the modal may load users it isn't showing as chosen, so this is settled first.
+    const selected = this.selectedUsers();
+    const unresolved = this.ids().filter((id) => !selected.some((user) => user.id() === id));
+
+    app.modal.show(() => import('flarum/common/components/UserSelectionModal'), {
+      selected,
+      onsubmit: (users: User[]) => {
+        users.forEach((user) => (this.resolved[user.id()!] = user));
+        this.setIds([...new Set([...unresolved, ...users.map((user) => user.id()!)])]);
+        m.redraw();
+      },
+    });
+  }
+
   view() {
     const selected = this.selectedUsers();
 
@@ -102,25 +117,7 @@ export default class ExcludedUsersSetting extends Component<SettingFieldAttrs> {
           </div>
         )}
 
-        <Button
-          className="Button"
-          disabled={this.loading}
-          onclick={() =>
-            app.modal.show(() => import('flarum/common/components/UserSelectionModal'), {
-              selected: this.selectedUsers(),
-              onsubmit: (users: User[]) => {
-                const known = this.selectedUsers().map((user) => String(user.id()));
-                const unresolved = this.ids().filter((id) => !known.includes(id));
-
-                this.setIds([...unresolved, ...users.map((user) => String(user.id()))]);
-                users.forEach((user) => {
-                  this.resolved[String(user.id())] = user;
-                });
-                m.redraw();
-              },
-            })
-          }
-        >
+        <Button className="Button" disabled={this.loading} onclick={this.choose.bind(this)}>
           {app.translator.trans('fof-gamification.admin.page.rankings.excluded_users.select')}
         </Button>
       </div>

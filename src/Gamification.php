@@ -12,9 +12,13 @@
 namespace FoF\Gamification;
 
 use Flarum\Discussion\Discussion;
+use Flarum\Group\Group;
+use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\User;
 use FoF\Gamification\Events\UserPointsUpdated;
+use FoF\Gamification\Jobs\AutoAssignUserGroups;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Contracts\Queue\Queue;
 use Illuminate\Database\Eloquent\Collection;
 
 class Gamification
@@ -22,7 +26,9 @@ class Gamification
     public const CHUNK_SIZE = 200;
 
     public function __construct(
-        protected Dispatcher $events
+        protected Dispatcher $events,
+        protected Queue $queue,
+        protected SettingsRepositoryInterface $settings
     ) {
     }
 
@@ -56,6 +62,11 @@ class Gamification
         $this->recountUsers(new Collection([$user]));
     }
 
+    public function refreshDiscussion(Discussion $discussion): void
+    {
+        $this->recountDiscussions(new Collection([$discussion]));
+    }
+
     /**
      * @param int[] $userIds
      * @param int[] $discussionIds
@@ -78,33 +89,80 @@ class Gamification
      */
     public function recountUsers(Collection $users): int
     {
-        $points = Vote::query()
-            ->join('posts', 'posts.id', '=', 'post_votes.post_id')
-            ->whereIn('posts.user_id', $users->modelKeys())
-            ->groupBy('posts.user_id')
-            ->selectRaw('sum(value) as points')
-            ->addSelect('posts.user_id')
-            ->toBase()
-            ->pluck('points', 'user_id');
-        $changed = new Collection();
+        // Locked before counting, so that two recounts at once can't leave a member with the older total.
+        $changed = User::query()->getConnection()->transaction(function () use ($users): Collection {
+            $current = User::query()->whereKey($users->modelKeys())->orderBy('id')->lockForUpdate()->toBase()->pluck('votes', 'id');
 
-        foreach ($users as $user) {
-            $user->votes = (int) ($points[$user->id] ?? 0);
+            $points = Vote::query()
+                ->join('posts', 'posts.id', '=', 'post_votes.post_id')
+                ->whereIn('posts.user_id', $users->modelKeys())
+                ->groupBy('posts.user_id')
+                ->selectRaw('sum(value) as points')
+                ->addSelect('posts.user_id')
+                ->toBase()
+                ->pluck('points', 'user_id');
+            $changed = new Collection();
 
-            if ($user->isDirty('votes')) {
-                $changed->push($user);
+            foreach ($users as $user) {
+                $user->votes = (int) ($current[$user->id] ?? 0);
+                $user->syncOriginalAttribute('votes');
+                $user->votes = (int) ($points[$user->id] ?? 0);
+
+                if ($user->isDirty('votes')) {
+                    $changed->push($user);
+                }
+
+                $user->save();
             }
 
-            $user->save();
-        }
+            $this->syncRanks($users);
 
-        $this->syncRanks($users);
+            return $changed;
+        });
+
+        $this->queueGroupChanges($users);
 
         foreach ($changed as $user) {
             $this->events->dispatch(new UserPointsUpdated($user));
         }
 
         return $changed->count();
+    }
+
+    /**
+     * Compares everyone, not only those whose points changed: an interrupted recount is run again
+     * after the points were saved.
+     *
+     * @param Collection<int, User> $users
+     */
+    protected function queueGroupChanges(Collection $users): void
+    {
+        $rules = AutoAssignUserGroups::rules($this->settings);
+
+        if ($rules === []) {
+            return;
+        }
+
+        $held = User::query()->getConnection()->table('group_user')
+            ->whereIn('user_id', $users->modelKeys())
+            ->get()
+            ->groupBy('user_id');
+
+        foreach ($users as $user) {
+            $groupIds = $held->get($user->id)?->pluck('group_id') ?? collect();
+
+            if ($groupIds->contains(Group::ADMINISTRATOR_ID)) {
+                continue;
+            }
+
+            foreach (AutoAssignUserGroups::reached($rules, $user->votes) as $groupId => $shouldHave) {
+                if ($groupIds->contains($groupId) !== $shouldHave) {
+                    $this->queue->push((new AutoAssignUserGroups($user))->afterCommit());
+
+                    break;
+                }
+            }
+        }
     }
 
     /**
