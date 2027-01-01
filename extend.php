@@ -175,11 +175,10 @@ return [
                     $query->where('user_id', $context->getActor()->id ?? 0);
                 });
         })
-        // Without these, serializing the first and last post loads every vote on them.
+        // The discussion's vote fields read the actor's vote on its first post, from every vote if none are loaded.
         ->endpoint('show', function (Endpoint\Show $endpoint) use ($ownVote) {
             return $endpoint
-                ->eagerLoadWhere('firstPost.actualvotes', $ownVote)
-                ->eagerLoadWhere('lastPost.actualvotes', $ownVote);
+                ->eagerLoadWhere('firstPost.actualvotes', $ownVote);
         }),
 
     (new Extend\ApiResource(Resource\PostResource::class))
@@ -189,7 +188,6 @@ return [
         })
         ->endpoint(['index', 'show', 'update'], function (Endpoint\Index|Endpoint\Show|Endpoint\Update $endpoint) use ($ownVote) {
             return $endpoint
-                ->eagerLoadWhere('actualvotes', $ownVote)
                 // Each post serializes its discussion, whose own vote fields
                 // resolve through that discussion's first post. Without these
                 // the first post and its votes were fetched one discussion at
